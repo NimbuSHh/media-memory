@@ -41,6 +41,7 @@ final class ScanRefreshTests: XCTestCase {
             rootID: context.rootID,
             result: context.completeResult(assets: [kept, deleted])
         )
+        try await context.database.seedLegacySegmentsForTesting()
         let keptID = try await context.database.mediaAssets()
             .first { $0.relativePath == kept.relativePath }!.id
         let segmentsBefore = try await context.database.segments(assetID: keptID)
@@ -103,6 +104,7 @@ final class ScanRefreshTests: XCTestCase {
             rootID: context.rootID,
             result: context.completeResult(assets: [asset])
         )
+        try await context.database.seedLegacySegmentsForTesting()
         try await context.database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -178,6 +180,7 @@ final class ScanRefreshTests: XCTestCase {
             rootID: context.rootID,
             result: context.completeResult(assets: [asset])
         )
+        try await context.database.seedLegacySegmentsForTesting()
         try await context.database.removeAsset(
             assetID: try await context.database.mediaAssets()[0].id
         )
@@ -207,7 +210,7 @@ final class ScanRefreshTests: XCTestCase {
         let video = try TestMediaFixture.videoURL()
         let snapshot = try FileFingerprint.snapshot(for: video)
 
-        let enumeration = try MediaScanner().enumerateRoot(rootURL: directory)
+        let enumeration = try await MediaScanner().enumerateRoot(rootURL: directory)
 
         XCTAssertTrue(enumeration.isComplete)
         XCTAssertTrue(enumeration.errors.isEmpty)
@@ -224,7 +227,7 @@ final class ScanRefreshTests: XCTestCase {
         let directory = try TestMediaFixture.directoryURL()
         let video = try TestMediaFixture.videoURL()
         let scanner = MediaScanner()
-        let enumeration = try scanner.enumerateRoot(rootURL: directory)
+        let enumeration = try await scanner.enumerateRoot(rootURL: directory)
         let candidate = try XCTUnwrap(
             enumeration.candidates.first { $0.standardizedPath == video.standardizedFileURL.path }
         )

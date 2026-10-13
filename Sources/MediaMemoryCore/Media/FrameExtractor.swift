@@ -41,24 +41,31 @@ public enum FrameExtractor {
             at: destinationDirectory,
             withIntermediateDirectories: true
         )
-        return try await Task.detached(priority: .utility) {
-            guard let source = CGImageSourceCreateWithURL(assetURL as CFURL, nil) else {
-                throw FrameExtractionError.cannotReadImage(assetURL.path)
-            }
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize
-            ]
-            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-                throw FrameExtractionError.cannotReadImage(assetURL.path)
-            }
-            try Task.checkCancellation()
-            let hash = perceptualHash(image)
-            let imageURL = destinationDirectory.appending(path: "image-000000000000.jpg")
-            try writeJPEG(image, to: imageURL)
-            return FrameSample(timeMS: 0, imageURL: imageURL, perceptualHash: hash)
-        }.value
+        // 解码在非结构化后台任务里执行，调用方（处理车道）的取消默认
+        // 传不进去；用显式标志把取消带进检查点，暂停后不再白写产物。
+        let cancellation = CallerCancellationFlag()
+        return try await withTaskCancellationHandler {
+            try await Task.detached(priority: .utility) {
+                guard let source = CGImageSourceCreateWithURL(assetURL as CFURL, nil) else {
+                    throw FrameExtractionError.cannotReadImage(assetURL.path)
+                }
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize
+                ]
+                guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                    throw FrameExtractionError.cannotReadImage(assetURL.path)
+                }
+                try cancellation.checkCancelled()
+                let hash = perceptualHash(image)
+                let imageURL = destinationDirectory.appending(path: "image-000000000000.jpg")
+                try writeJPEG(image, to: imageURL)
+                return FrameSample(timeMS: 0, imageURL: imageURL, perceptualHash: hash)
+            }.value
+        } onCancel: {
+            cancellation.cancel()
+        }
     }
 
     public static func extract(
@@ -293,5 +300,27 @@ public enum FrameExtractor {
         )
         guard CGImageDestinationFinalize(destination) else { return nil }
         return data as Data
+    }
+}
+
+/// 把调用方任务的取消传进非结构化后台任务：onCancel 置位，后台任务在
+/// 自己的检查点读取。锁开销极小，只在标志读写间短暂持有。
+final class CallerCancellationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    func checkCancelled() throws {
+        lock.lock()
+        let isCancelled = cancelled
+        lock.unlock()
+        if isCancelled {
+            throw CancellationError()
+        }
     }
 }

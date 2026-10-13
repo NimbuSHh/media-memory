@@ -7,6 +7,7 @@ import XCTest
 final class DurationDriftTests: XCTestCase {
     func testJitterDriftUpdatesDurationWithoutTouchingGeneration() async throws {
         let fixture = try await DriftFixture.make(durationMS: 45_001)
+        try await fixture.commitActiveGeneration(segments: [.init(startMS: 0, endMS: 45_001)])
         // 活动覆盖 45_001，新探测 45_600：偏差 599 ≤ 容差 → 探测抖动。
         try await fixture.rescan(durationMS: 45_600)
 
@@ -19,6 +20,7 @@ final class DurationDriftTests: XCTestCase {
 
     func testSignificantDriftSuspendsCandidateAndKeepsGeneration() async throws {
         let fixture = try await DriftFixture.make(durationMS: 45_001)
+        try await fixture.commitActiveGeneration(segments: [.init(startMS: 0, endMS: 45_001)])
         try await fixture.rescan(durationMS: 48_000)
 
         let asset = try await fixture.asset()
@@ -136,6 +138,93 @@ final class DurationDriftTests: XCTestCase {
         let finalProgress = try await dismissive.progress()
         XCTAssertEqual(finalProgress.pending, 0, "误报结任务后不得有待处理分片任务")
         XCTAssertEqual(finalProgress.failed, 0)
+    }
+
+    // MARK: - 扫描 upsert 与语义代际的不变量
+
+    /// 构造"无活动段、只有暂存代际"的库状态（正常流程由提交内联激活规避，
+    /// 该状态只能来自损坏；但 upsert 的不变量必须独立成立），再验证同指纹
+    /// 全量重扫既不删暂存代际，也不重建 V1 兼容段。
+    func testSameFingerprintRescanNeverTouchesStagedGeneration() async throws {
+        let fixture = try await DriftFixture.make(durationMS: 10_000)
+        try await fixture.commitActiveGeneration(segments: [.init(startMS: 0, endMS: 10_000)])
+
+        // 显著漂移 → 旁路新代际：G2 暂存（G1 已建库，不会内联激活）。
+        try await fixture.rescan(durationMS: 14_000)
+        _ = try await fixture.database.reconcileSegmentationJobs(algorithmVersion: "semantic-drift")
+        let claim = try fixture.segmentationClaim(
+            try await fixture.database.claimNextSegmentationJob()
+        )
+        try await fixture.database.commitSegmentation(
+            claim: claim.job.claimToken,
+            assetID: claim.asset.id,
+            sourceFingerprint: claim.asset.fingerprint,
+            algorithmVersion: "semantic-drift",
+            parametersJSON: "{\"algorithm_version\":\"semantic-drift\"}",
+            segments: [
+                .init(startMS: 0, endMS: 10_000),
+                .init(startMS: 10_000, endMS: 14_000)
+            ],
+            candidateDurationMS: 14_000
+        )
+
+        let corruptor = try fixture.inspectionConnection()
+        try corruptor.execute("UPDATE segment SET is_active = 0 WHERE asset_id = '\(fixture.assetID)'")
+        XCTAssertEqual(try fixture.segmentCensus().total, 3)
+        XCTAssertEqual(try fixture.segmentCensus().active, 0)
+
+        // 同指纹重扫（等效全量 upsert 路径）：暂存代际必须原样保留。
+        try await fixture.rescan(durationMS: 10_000)
+        let census = try fixture.segmentCensus()
+        XCTAssertEqual(census.total, 3, "upsert 不得删除暂存代际")
+        XCTAssertEqual(census.active, 0, "upsert 不得借机激活或改动代际")
+        XCTAssertEqual(census.fallback, 0, "upsert 不得重建 V1 兼容段")
+    }
+
+    /// 历史缺陷可能留下"分片 run 仍在、段已全灭"的残留；这种残留会把
+    /// reconcile 的同指纹排除条件永久挡住。reconcile 必须回收零段 run
+    /// 并把资产重新入队。
+    func testReconcileRecyclesSegmentationRunsWithoutSegments() async throws {
+        let fixture = try await DriftFixture.make(durationMS: 10_000)
+        try await fixture.commitActiveGeneration(segments: [.init(startMS: 0, endMS: 10_000)])
+        try await fixture.rescan(durationMS: 14_000)
+        _ = try await fixture.database.reconcileSegmentationJobs(algorithmVersion: "semantic-drift")
+        let claim = try fixture.segmentationClaim(
+            try await fixture.database.claimNextSegmentationJob()
+        )
+        try await fixture.database.commitSegmentation(
+            claim: claim.job.claimToken,
+            assetID: claim.asset.id,
+            sourceFingerprint: claim.asset.fingerprint,
+            algorithmVersion: "semantic-drift",
+            parametersJSON: "{\"algorithm_version\":\"semantic-drift\"}",
+            segments: [
+                .init(startMS: 0, endMS: 10_000),
+                .init(startMS: 10_000, endMS: 14_000)
+            ],
+            candidateDurationMS: 14_000
+        )
+
+        // 模拟损坏：段全灭，run（running 暂存 + succeeded 服役）残留。
+        let corruptor = try fixture.inspectionConnection()
+        try corruptor.execute("DELETE FROM segment WHERE asset_id = '\(fixture.assetID)'")
+
+        // reconcile 必须回收零段 run；否则同指纹 run 会把 reset 与
+        // enqueue 双双挡住，资产永久无语义索引。
+        let recycled = try await fixture.database.reconcileSegmentationJobs(
+            algorithmVersion: "semantic-drift"
+        )
+        XCTAssertEqual(recycled.pending, 1, "零段 run 必须被回收，资产重新入队")
+
+        let reclaimed = try fixture.segmentationClaim(
+            try await fixture.database.claimNextSegmentationJob()
+        )
+        XCTAssertEqual(reclaimed.asset.id, fixture.assetID, "回收后资产必须可重新认领")
+        XCTAssertEqual(
+            try fixture.segmentationRunsWithoutSegments(),
+            0,
+            "回收后不得残留零段分片 run"
+        )
     }
 }
 
@@ -328,9 +417,7 @@ private struct DriftFixture {
     }
 
     func assertCandidate(_ expected: Int64?, _ message: String = "") throws {
-        let inspection = try SQLiteConnection(
-            url: temporary.url.appending(path: "test.sqlite")
-        )
+        let inspection = try inspectionConnection()
         let statement = try inspection.prepare(
             "SELECT candidate_duration_ms FROM media_asset WHERE id = ?"
         )
@@ -341,6 +428,44 @@ private struct DriftFixture {
         let raw = statement.integer(at: 0)
         let actual = raw > 0 ? raw : nil
         XCTAssertEqual(actual, expected, message)
+    }
+
+    /// 测试专用直连：绕过 actor 隔离检查或构造损坏状态。
+    func inspectionConnection() throws -> SQLiteConnection {
+        try SQLiteConnection(url: temporary.url.appending(path: "test.sqlite"))
+    }
+
+    /// (总段数, 活动段数, V1 兼容段数)。
+    func segmentCensus() throws -> (total: Int, active: Int, fallback: Int) {
+        let inspection = try inspectionConnection()
+        let statement = try inspection.prepare(
+            """
+            SELECT count(*),
+                   coalesce(sum(CASE WHEN is_active = 1 THEN 1 ELSE 0 END), 0),
+                   coalesce(sum(CASE WHEN segmentation_run_id IS NULL THEN 1 ELSE 0 END), 0)
+            FROM segment WHERE asset_id = ?
+            """
+        )
+        try statement.bind(.text(assetID), at: 1)
+        guard try statement.step() else { return (0, 0, 0) }
+        return (
+            Int(statement.integer(at: 0)),
+            Int(statement.integer(at: 1)),
+            Int(statement.integer(at: 2))
+        )
+    }
+
+    func segmentationRunsWithoutSegments() throws -> Int {
+        let inspection = try inspectionConnection()
+        let statement = try inspection.prepare(
+            """
+            SELECT count(*) FROM derivation_run r
+            WHERE r.kind = 'segmentation'
+              AND NOT EXISTS (SELECT 1 FROM segment s WHERE s.segmentation_run_id = r.id)
+            """
+        )
+        guard try statement.step() else { return 0 }
+        return Int(statement.integer(at: 0))
     }
 
     func runningSegmentationRuns() throws -> Int {

@@ -11,7 +11,11 @@ enum FileFingerprint {
     private static let sampleSize = 64 * 1_024
 
     static func snapshot(for url: URL) throws -> MediaFileSnapshot {
-        let values = try url.resourceValues(forKeys: [
+        // URL retains resource values, including values prefetched by directory
+        // enumeration. Every stability check must read the filesystem again.
+        var freshURL = url
+        freshURL.removeAllCachedResourceValues()
+        let values = try freshURL.resourceValues(forKeys: [
             .fileSizeKey,
             .contentModificationDateKey,
             .fileResourceIdentifierKey,
@@ -65,10 +69,6 @@ enum FileFingerprint {
             }
         }
         return input
-    }
-
-    static func metadataFingerprint(snapshot: MediaFileSnapshot) -> String {
-        "metadata-\(digest(metadata(snapshot: snapshot)))"
     }
 
     private static func metadata(snapshot: MediaFileSnapshot) -> Data {

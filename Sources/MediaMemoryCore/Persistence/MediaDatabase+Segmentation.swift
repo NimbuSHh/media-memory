@@ -36,6 +36,22 @@ extension MediaDatabase {
         algorithmVersionByKind: [MediaKind: String],
         now: Date = Date()
     ) throws -> IndexingProgress {
+        // 回收零段分片运行：run 与段的写入在同一事务，激活路径的
+        // pruneSegmentationRuns 也保证非 running 运行必带段，因此任何
+        // "没有段"的分片运行都只能是损坏残留（如历史版本扫描 upsert
+        // 删段留 run）。残留 run 会把下方 reset/enqueue 的同指纹排除
+        // 条件永久挡住；删掉后这两个分支即可重新接管这些资产。
+        let recycleOrphanRuns = try connection.prepare(
+            """
+            DELETE FROM derivation_run
+            WHERE kind = 'segmentation'
+              AND NOT EXISTS (
+                SELECT 1 FROM segment s
+                WHERE s.segmentation_run_id = derivation_run.id
+              )
+            """
+        )
+        _ = try recycleOrphanRuns.step()
         for kind in MediaKind.allCases {
             guard let algorithmVersion = algorithmVersionByKind[kind] else { continue }
             try reconcileSegmentationJobs(
@@ -795,6 +811,11 @@ extension MediaDatabase {
         try activate.bind(.text(runID), at: 1)
         try activate.bind(.text(assetID), at: 2)
         _ = try activate.step()
+
+        // The previous generation remains available for search fallback and
+        // rollback, but its pending/running jobs must release the queue and
+        // their claims as part of this same atomic switch.
+        try retireUnprocessableSegmentJobs(now: now)
 
         let complete = try connection.prepare(
             """

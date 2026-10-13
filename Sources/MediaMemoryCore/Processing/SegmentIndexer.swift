@@ -15,13 +15,10 @@ public struct IndexRunSummary: Equatable, Sendable {
 }
 
 public enum SegmentIndexerError: Error, LocalizedError, Sendable {
-    case sourceChanged
     case noFrames
 
     public var errorDescription: String? {
         switch self {
-        case .sourceChanged:
-            "源视频在处理期间发生变化。"
         case .noFrames:
             "没有从片段中取得可用画面。"
         }
@@ -314,7 +311,14 @@ public actor SegmentIndexer {
             prefetch = nil
             if entry.jobID == target.job.id, entry.assetFingerprint == target.asset.fingerprint {
                 do {
-                    return try await entry.task.value
+                    // 预读是非结构化任务：外层（暂停）取消既传不进它，也不会
+                    // 打断对它结果的等待。显式把取消转发进去，等待就能随
+                    // 暂停立即结束，而不是等预读自然跑完。
+                    return try await withTaskCancellationHandler {
+                        try await entry.task.value
+                    } onCancel: {
+                        entry.task.cancel()
+                    }
                 } catch is CancellationError {
                     try? FileManager.default.removeItem(at: entry.directory)
                     throw CancellationError()

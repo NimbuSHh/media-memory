@@ -1,22 +1,26 @@
 import Foundation
 
 public enum ApplicationPaths {
-    public static func baseDirectoryURL() throws -> URL {
+    public static func baseDirectoryURL(createIfMissing: Bool = true) throws -> URL {
         if let overridePath = ProcessInfo.processInfo.environment["MEDIA_MEMORY_DATA_ROOT"]?
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !overridePath.isEmpty {
             let directory = URL(fileURLWithPath: overridePath, isDirectory: true).standardizedFileURL
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if createIfMissing {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            }
             return directory
         }
         let base = try FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
             appropriateFor: nil,
-            create: true
+            create: createIfMissing
         )
         let directory = base.appending(path: "MediaMemory", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if createIfMissing {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
         return directory
     }
 
@@ -37,8 +41,8 @@ public enum ApplicationPaths {
             .appending(path: "models.json", directoryHint: .notDirectory)
     }
 
-    public static func modelCredentialsURL() throws -> URL {
-        try baseDirectoryURL()
+    public static func modelCredentialsURL(createIfMissing: Bool = true) throws -> URL {
+        try baseDirectoryURL(createIfMissing: createIfMissing)
             .appending(path: "model-credentials.json", directoryHint: .notDirectory)
     }
 

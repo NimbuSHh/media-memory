@@ -102,7 +102,6 @@ private struct ModernRequestMeta {
 public actor MCPServerSession {
     private let backend: MCPServerBackend
     private let options: MCPServerOptions
-    private var legacyProtocolVersion: String?
     private var inFlight: [String: Task<MCPToolOutcome, Error>] = [:]
 
     public init(backend: MCPServerBackend, options: MCPServerOptions) {
@@ -229,7 +228,6 @@ public actor MCPServerSession {
             // 客户端版本不受支持时回应我们最新的 legacy 版本，由客户端决定去留。
             negotiated = options.legacyProtocolVersions.first ?? "2024-11-05"
         }
-        legacyProtocolVersion = negotiated
         let result: JSONValue = .object([
             "protocolVersion": .string(negotiated),
             "capabilities": .object([

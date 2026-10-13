@@ -31,7 +31,7 @@ struct LibraryStatusPanel: View {
                 if !model.backgroundWarnings.isEmpty {
                     warningRow
                 }
-                if model.staleDescriptionCount > 0 {
+                if model.staleDescriptionAssetCount > 0 {
                     staleRow
                 }
             }
@@ -292,9 +292,11 @@ struct LibraryStatusPanel: View {
         .help("查看后台状态与权限警告")
     }
 
+    /// 旧提示词标记行：计数是媒体口径（与面板其余计数同分母），点击
+    /// "重新生成"按媒体重跑其全部过期描述。
     private var staleRow: some View {
         HStack(spacing: 6) {
-            Text("\(model.staleDescriptionCount) 条描述为旧版提示词生成")
+            Text("\(model.staleDescriptionAssetCount) 个媒体的描述为旧版提示词生成")
                 .font(.caption)
                 .foregroundStyle(.orange)
                 .lineLimit(1)

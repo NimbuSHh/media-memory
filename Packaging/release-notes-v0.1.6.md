@@ -1,0 +1,13 @@
+Media Memory v0.1.6 fixes processing queues that could stall after a segmentation generation changed, keeps staged descriptions separate from search visibility, and makes scanning and credential migration safer. Directory enumeration leaves the main thread, file stability checks refresh filesystem metadata, and filename swaps, rename cycles, and newly discovered hard links preserve the correct asset identities and committed evidence. Sentence alignment now retains the full transcript when token alignment is incomplete or inconsistent.
+
+MCP results include stable asset IDs so identical relative paths in different libraries cannot select the wrong media. The transcript option applies to both text and structured output, descriptions expose whether their evidence is current, and unattended MCP startup reads existing embedding credentials without starting a Keychain migration. Agent configuration updates handle quoted TOML tables, comments, child tables, and multiline values without rewriting unrelated content; unsupported declarations fail without overwriting the file. Release Cask metadata now derives its version and checksum from the same artifact.
+
+Unused wrappers, aliases, error branches, and new legacy placeholder-segment creation have been removed. Historical segment data, migration paths, search fallback, and rollback behavior remain supported. This release also includes the previously reviewed fixes for offline path display, thumbnail extraction, search consistency, and application queue controls.
+
+Upgrade notes from v0.1.5:
+
+- The database schema remains v11. Existing libraries, indexed evidence, vectors, descriptions, media bookmarks, and model configuration are retained. Source media files are not modified.
+- Opening the app does not automatically start scanning or media processing. Normal startup maintenance may reconcile interrupted or obsolete jobs and clean abandoned derived files.
+- Existing credential files remain in place. If an older installation still needs Keychain migration, the app only removes the old entries after exclusively publishing and verifying the credentials file; MCP does not perform that migration.
+- The stable self-signed identity is unchanged. The app is not Apple-notarized; macOS may still require the normal first-launch confirmation. No private signing keys, model credentials, personal databases, media, or model weights are included in the release.
+- Validation: 242 automated tests, 239 passed, 3 deliberately skipped, 0 failures. The skipped cases are two real-model integration tests and one opt-in performance test. Live NAS endurance and real-model processing were not repeated for this release.

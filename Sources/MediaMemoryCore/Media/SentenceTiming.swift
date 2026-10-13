@@ -36,41 +36,52 @@ public enum SentenceTiming {
         blockEndMS: Int64
     ) -> [TranscriptSentenceDraft] {
         let sentences = splitSentences(transcript)
-        guard !sentences.isEmpty else { return [] }
-        guard !tokens.isEmpty else {
-            return [
-                TranscriptSentenceDraft(
-                    text: transcript.trimmingCharacters(in: .whitespacesAndNewlines),
-                    language: language,
-                    startMS: blockStartMS,
-                    endMS: blockEndMS,
-                    timingSource: "asr_block"
-                )
-            ]
-        }
+        guard !sentences.isEmpty, blockStartMS >= 0, blockEndMS > blockStartMS else { return [] }
+        let fallback = [TranscriptSentenceDraft(
+            text: transcript.trimmingCharacters(in: .whitespacesAndNewlines),
+            language: language,
+            startMS: blockStartMS,
+            endMS: blockEndMS,
+            timingSource: "asr_block"
+        )]
+        let normalizedSentences = sentences.map(normalizedText)
+        let normalizedTokens = tokens.map { normalizedText($0.text) }
+        // Aligners may omit punctuation, change token boundaries, or return only
+        // a prefix. Timing must never discard ASR text or silently assign another
+        // sentence's words to it. Uncertain alignment keeps the complete ASR block.
+        guard !tokens.isEmpty,
+              normalizedSentences.allSatisfy({ !$0.isEmpty }),
+              normalizedTokens.joined() == normalizedSentences.joined(),
+              tokens.allSatisfy({ $0.startMS >= 0 && $0.endMS >= $0.startMS }),
+              zip(tokens, tokens.dropFirst()).allSatisfy({
+                  $0.0.startMS <= $0.1.startMS && $0.0.endMS <= $0.1.endMS
+              }) else { return fallback }
 
+        let durationMS = blockEndMS - blockStartMS
         var tokenIndex = 0
         var results: [TranscriptSentenceDraft] = []
         for (sentenceIndex, sentence) in sentences.enumerated() {
-            let targetLength = max(1, normalizedLength(sentence))
+            let targetLength = normalizedSentences[sentenceIndex].count
             let firstToken = tokenIndex
             var consumed = 0
-            while tokenIndex < tokens.count {
-                consumed += max(1, normalizedLength(tokens[tokenIndex].text))
+            while tokenIndex < tokens.count, consumed < targetLength {
+                consumed += normalizedTokens[tokenIndex].count
                 tokenIndex += 1
-                if consumed >= targetLength && sentenceIndex < sentences.count - 1 {
-                    break
-                }
             }
-            guard firstToken < tokenIndex else { continue }
+            // A token spanning two sentences has no reliable internal boundary.
+            guard consumed == targetLength else { return fallback }
+            while tokenIndex < tokens.count, normalizedTokens[tokenIndex].isEmpty {
+                tokenIndex += 1
+            }
             let localStart = tokens[firstToken].startMS
-            let localEnd = tokens[tokenIndex - 1].endMS
+            guard localStart < durationMS else { return fallback }
+            let localEnd = max(localStart + 1, min(durationMS, tokens[tokenIndex - 1].endMS))
             results.append(
                 TranscriptSentenceDraft(
                     text: sentence,
                     language: language,
-                    startMS: max(blockStartMS, blockStartMS + localStart),
-                    endMS: min(blockEndMS, max(blockStartMS + localStart + 1, blockStartMS + localEnd)),
+                    startMS: blockStartMS + localStart,
+                    endMS: blockStartMS + localEnd,
                     timingSource: "forced_alignment_sentence"
                 )
             )
@@ -95,7 +106,7 @@ public enum SentenceTiming {
         return sentences
     }
 
-    private static func normalizedLength(_ text: String) -> Int {
-        text.filter { !$0.isWhitespace }.count
+    private static func normalizedText(_ text: String) -> String {
+        text.lowercased().filter { !$0.isWhitespace && !$0.isPunctuation }
     }
 }

@@ -25,6 +25,24 @@ final class SemanticVectorIndexTests: XCTestCase {
         XCTAssertTrue(index.ranked(query: [1]).isEmpty)
     }
 
+    /// 生产者契约只承诺范数>0：HTTP 服务返回未归一化向量时，点积必须
+    /// 先归一化再算，排序才等于余弦（否则长向量凭长度压过方向更准的短
+    /// 向量）。零范数行直接剔除。
+    func testNormalizesNonUnitVectorsBeforeRanking() {
+        let alignedShort = StoredEmbedding(segmentID: "aligned-short", values: [0.3, 0])
+        let orthogonalLong = StoredEmbedding(segmentID: "orthogonal-long", values: [0, 5])
+        let degenerate = StoredEmbedding(segmentID: "degenerate", values: [0, 0])
+        let index = SemanticVectorIndex(records: [alignedShort, orthogonalLong, degenerate])
+
+        let query: [Float] = [0.29, 0.1]
+        let ranked = index.ranked(query: query)
+
+        XCTAssertEqual(ranked.map(\.segmentID), ["aligned-short", "orthogonal-long"])
+        let queryNorm = (0.29 * 0.29 + 0.1 * 0.1).squareRoot()
+        XCTAssertEqual(ranked[0].score, 0.29 / queryNorm, accuracy: 0.0001)
+        XCTAssertEqual(ranked[1].score, 0.1 / queryNorm, accuracy: 0.0001)
+    }
+
     func testTenThousandVectorHotRankingPerformance() throws {
         guard ProcessInfo.processInfo.environment["MEDIA_MEMORY_RUN_PERFORMANCE_TESTS"] == "1" else {
             throw XCTSkip("设置 MEDIA_MEMORY_RUN_PERFORMANCE_TESTS=1 后运行向量性能测试")

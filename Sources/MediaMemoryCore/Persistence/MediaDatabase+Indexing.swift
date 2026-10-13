@@ -24,6 +24,58 @@ public enum MediaDatabaseDerivationError: Error, LocalizedError, Sendable {
 }
 
 extension MediaDatabase {
+    /// Shared eligibility for background work. A retained rollback generation
+    /// stays readable, but must never own the processing queue again.
+    /// Queries using this expression must name their segment alias `s`.
+    static let processableSegmentSQL = """
+        (
+            s.is_active = 1
+            OR EXISTS (
+                SELECT 1 FROM derivation_run sr
+                WHERE sr.id = s.segmentation_run_id
+                  AND sr.kind = 'segmentation' AND sr.status = 'running'
+            )
+        )
+        AND NOT (
+            s.segmentation_run_id IS NULL
+            AND EXISTS (
+                SELECT 1 FROM job sj
+                WHERE sj.asset_id = s.asset_id AND sj.kind = 'segment_asset'
+            )
+        )
+        """
+
+    /// Asset jobs have no segment. Segment jobs use the same generation gate
+    /// for scheduling, claiming, retries, and cache retention.
+    /// Queries using this expression must name their job alias `j`.
+    static let processableJobSQL = """
+        (
+            j.kind = 'segment_asset'
+            OR EXISTS (
+                SELECT 1 FROM segment s
+                WHERE s.id = j.segment_id AND (\(processableSegmentSQL))
+            )
+        )
+        """
+
+    /// Also repairs queues left by older builds. Cancelling a running job
+    /// invalidates its claim without discarding its previously committed data.
+    func retireUnprocessableSegmentJobs(now: Date) throws {
+        let statement = try connection.prepare(
+            """
+            UPDATE job AS j
+            SET status = 'cancelled', checkpoint_json = ?,
+                error_message = NULL, updated_at = ?
+            WHERE j.kind IN ('index_segment', 'describe_segment')
+              AND j.status IN ('pending', 'running')
+              AND NOT (\(Self.processableJobSQL))
+            """
+        )
+        try statement.bind(.text(checkpoint(stage: "generation_retired")), at: 1)
+        try statement.bind(.real(now.timeIntervalSince1970), at: 2)
+        _ = try statement.step()
+    }
+
     /// One asset owns all background processing lanes at a time. A running
     /// asset remains sticky; otherwise the pending asset from the first
     /// library in processing order wins (library_root.processing_rank, then
@@ -37,6 +89,7 @@ extension MediaDatabase {
             WHERE j.asset_id IS NOT NULL
               AND j.kind IN ('segment_asset', 'index_segment', 'describe_segment')
               AND j.status = 'running'
+              AND \(Self.processableJobSQL)
             ORDER BY coalesce(a.relative_path, '') COLLATE NOCASE,
                      coalesce(a.standardized_path, '') COLLATE NOCASE,
                      j.asset_id
@@ -60,6 +113,7 @@ extension MediaDatabase {
                   WHERE j.asset_id = a.id
                     AND j.kind IN ('segment_asset', 'index_segment', 'describe_segment')
                     AND j.status = 'pending'
+                    AND \(Self.processableJobSQL)
               )
             ORDER BY r.processing_rank,
                      a.relative_path COLLATE NOCASE,
@@ -84,6 +138,7 @@ extension MediaDatabase {
             WHERE j.asset_id = ?
               AND j.kind IN ('segment_asset', 'index_segment', 'describe_segment')
               AND j.status = 'running'
+              AND \(Self.processableJobSQL)
             LIMIT 1
             """
         )
@@ -108,10 +163,11 @@ extension MediaDatabase {
         let pending = try connection.prepare(
             """
             SELECT 1
-            FROM job
-            WHERE asset_id = ?
-              AND kind IN ('segment_asset', 'index_segment', 'describe_segment')
-              AND status = 'pending'
+            FROM job j
+            WHERE j.asset_id = ?
+              AND j.kind IN ('segment_asset', 'index_segment', 'describe_segment')
+              AND j.status = 'pending'
+              AND \(Self.processableJobSQL)
             LIMIT 1
             """
         )
@@ -154,14 +210,7 @@ extension MediaDatabase {
             LEFT JOIN job description
               ON description.segment_id = s.id AND description.kind = 'describe_segment'
             WHERE s.asset_id = ?
-              AND (
-                s.is_active = 1
-                OR EXISTS (
-                    SELECT 1 FROM derivation_run sr
-                    WHERE sr.id = s.segmentation_run_id
-                      AND sr.kind = 'segmentation' AND sr.status = 'running'
-                )
-              )
+              AND (\(Self.processableSegmentSQL))
               AND (
                 evidence.id IS NULL
                 OR evidence.status IN ('pending', 'running')
@@ -222,6 +271,7 @@ extension MediaDatabase {
         now: Date
     ) throws {
         try connection.inTransaction {
+            try retireUnprocessableSegmentJobs(now: now)
             let invalidate = try connection.prepare(
                 """
                 UPDATE job
@@ -235,6 +285,7 @@ extension MediaDatabase {
                       JOIN media_asset a ON a.id = s.asset_id
                       WHERE a.media_kind = ?
                         AND (e.model_id <> ? OR e.input_version <> ?)
+                        AND (\(Self.processableSegmentSQL))
                   )
                 """
             )
@@ -265,22 +316,7 @@ extension MediaDatabase {
                   AND a.invalidated_at IS NULL
                   AND a.is_excluded = 0
                   AND a.media_kind = ?
-                  AND (
-                    s.is_active = 1
-                    OR EXISTS (
-                        SELECT 1 FROM derivation_run sr
-                        WHERE sr.id = s.segmentation_run_id
-                          AND sr.kind = 'segmentation' AND sr.status = 'running'
-                    )
-                  )
-                  AND NOT (
-                    s.segmentation_run_id IS NULL
-                    AND EXISTS (
-                        SELECT 1 FROM job sj
-                        WHERE sj.asset_id = s.asset_id
-                          AND sj.kind = 'segment_asset'
-                    )
-                  )
+                  AND (\(Self.processableSegmentSQL))
                   AND e.segment_id IS NULL
                   AND j.id IS NULL
                 """
@@ -493,22 +529,7 @@ extension MediaDatabase {
                   AND segmentation_job.kind = 'segment_asset'
                   AND segmentation_job.status IN ('pending', 'running')
             )
-            AND (
-                s.is_active = 1
-                OR EXISTS (
-                    SELECT 1 FROM derivation_run sr
-                    WHERE sr.id = s.segmentation_run_id
-                      AND sr.kind = 'segmentation' AND sr.status = 'running'
-                )
-            )
-            AND NOT (
-                s.segmentation_run_id IS NULL
-                AND EXISTS (
-                    SELECT 1 FROM job sj
-                    WHERE sj.asset_id = s.asset_id
-                      AND sj.kind = 'segment_asset'
-                )
-            )
+            AND (\(Self.processableSegmentSQL))
             """
         let query = try connection.prepare(
             """
@@ -568,6 +589,7 @@ extension MediaDatabase {
     /// prompt/模型变更属于配置性失效：不自动重跑，由界面标记旧版并手动触发。
     public func reconcileDescribeJobs(now: Date = Date()) throws {
         try connection.inTransaction {
+            try retireUnprocessableSegmentJobs(now: now)
             // Descriptions created before evidence revisions were persisted are
             // still valid when the old invariant proves they were generated
             // after the current evidence commit and from the same source file.
@@ -660,6 +682,7 @@ extension MediaDatabase {
                       JOIN segment_embedding e ON e.segment_id = s.id
                       LEFT JOIN derivation_run dr ON dr.id = d.derivation_run_id
                       WHERE a.status = 'ready' AND a.invalidated_at IS NULL AND a.is_excluded = 0
+                        AND (\(Self.processableSegmentSQL))
                         AND coalesce(
                             json_extract(dr.parameters_json, '$.input_revision'),
                             ''
@@ -689,28 +712,13 @@ extension MediaDatabase {
                 WHERE a.status = 'ready'
                   AND a.invalidated_at IS NULL
                   AND a.is_excluded = 0
-                  AND (
-                    s.is_active = 1
-                    OR EXISTS (
-                        SELECT 1 FROM derivation_run sr
-                        WHERE sr.id = s.segmentation_run_id
-                          AND sr.kind = 'segmentation' AND sr.status = 'running'
-                    )
-                  )
+                  AND (\(Self.processableSegmentSQL))
                   AND (
                       d.segment_id IS NULL
                       OR coalesce(
                           json_extract(dr.parameters_json, '$.input_revision'),
                           ''
                       ) <> e.derivation_run_id
-                  )
-                  AND NOT (
-                    s.segmentation_run_id IS NULL
-                    AND EXISTS (
-                        SELECT 1 FROM job sj
-                        WHERE sj.asset_id = s.asset_id
-                          AND sj.kind = 'segment_asset'
-                    )
                   )
                   AND j.id IS NULL
                 """
@@ -780,27 +788,29 @@ extension MediaDatabase {
     }
 
     /// 单一配方版本的兼容入口（等价于两种媒体共用同一期望 prompt）。
-    public func staleDescriptionCount(
+    public func staleDescriptionAssetCount(
         descriptionModelID: String,
         promptVersion: String
     ) throws -> Int {
-        try staleDescriptionCount(
+        try staleDescriptionAssetCount(
             descriptionModelID: descriptionModelID,
             videoPromptVersion: promptVersion,
             imagePromptVersion: promptVersion
         )
     }
 
-    /// 配置性过期（prompt 或描述模型变化）的描述数量；只统计，不重跑。
-    /// prompt 版本按媒体类型独立比较：视频与图片的描述 prompt 各自演进。
-    public func staleDescriptionCount(
+    /// 配置性过期（prompt 或描述模型变化）的媒体数量；只统计，不重跑。
+    /// 计数以媒体为单位（资产里存在任一过期描述即计入），分母与状态面板
+    /// 的其余口径一致，片段级条数不上面板。prompt 版本按媒体类型独立
+    /// 比较：视频与图片的描述 prompt 各自演进。
+    public func staleDescriptionAssetCount(
         descriptionModelID: String,
         videoPromptVersion: String,
         imagePromptVersion: String
     ) throws -> Int {
         let statement = try connection.prepare(
             """
-            SELECT count(*)
+            SELECT count(DISTINCT a.id)
             FROM segment_description d
             JOIN segment s ON s.id = d.segment_id
             JOIN media_asset a ON a.id = s.asset_id
@@ -961,6 +971,7 @@ extension MediaDatabase {
             LEFT JOIN job j
               ON j.asset_id = a.id
              AND j.kind IN ('segment_asset', 'index_segment', 'describe_segment')
+             AND \(Self.processableJobSQL)
             WHERE a.status = 'ready' AND a.invalidated_at IS NULL AND a.is_excluded = 0
             GROUP BY a.root_id
             """
@@ -1156,7 +1167,7 @@ extension MediaDatabase {
             if let descriptionModelID,
                let videoPromptVersion,
                let imagePromptVersion {
-                staleCount = try staleDescriptionCount(
+                staleCount = try staleDescriptionAssetCount(
                     descriptionModelID: descriptionModelID,
                     videoPromptVersion: videoPromptVersion,
                     imagePromptVersion: imagePromptVersion
@@ -1169,7 +1180,7 @@ extension MediaDatabase {
                 failures: try failedJobSummaries(),
                 indexingProgress: try indexingProgress(),
                 describeProgress: try describeProgress(),
-                staleDescriptionCount: staleCount,
+                staleDescriptionAssetCount: staleCount,
                 processingSummaries: try assetProcessingSummaries()
             )
         }
@@ -1239,9 +1250,10 @@ extension MediaDatabase {
     public func retryFailedJobs(kind: JobKind, now: Date = Date()) throws {
         let statement = try connection.prepare(
             """
-            UPDATE job
+            UPDATE job AS j
             SET status = 'pending', checkpoint_json = ?, error_message = NULL, updated_at = ?
-            WHERE kind = ? AND status IN ('failed', 'cancelled')
+            WHERE j.kind = ? AND j.status IN ('failed', 'cancelled')
+              AND \(Self.processableJobSQL)
             """
         )
         try statement.bind(.text(checkpoint(stage: "retry_queued")), at: 1)
@@ -1710,20 +1722,9 @@ extension MediaDatabase {
     }
 
     public func searchContext(segmentID: String) throws -> SegmentSearchContext? {
-        let target = try connection.prepare(
-            """
-            SELECT a.id, a.root_id, a.relative_path, a.standardized_path,
-                   a.file_size, a.modification_time, a.duration_ms,
-                   a.video_track_count, a.audio_track_count, a.is_playable,
-                   a.fingerprint, a.status, a.error_message,
-                   a.first_seen_at, a.last_seen_at,
-                   a.media_kind, a.pixel_width, a.pixel_height,
-                   s.id, s.asset_id, s.ordinal, s.start_ms, s.end_ms,
-                   s.segmentation_version
-            FROM segment s
-            JOIN media_asset a ON a.id = s.asset_id
-            WHERE s.id = ?
-              AND (
+        try segmentContext(
+            segmentID: segmentID,
+            eligibility: """
                 s.is_active = 1
                 OR (
                     s.is_active = 0
@@ -1752,7 +1753,34 @@ extension MediaDatabase {
                           )
                     )
                 )
-              )
+            """
+        )
+    }
+
+    /// The description lane may consume indexed segments of a staged
+    /// generation before search switches to it. Keep this separate from
+    /// search visibility so those valid jobs do not look like missing targets.
+    func descriptionContext(segmentID: String) throws -> SegmentSearchContext? {
+        try segmentContext(segmentID: segmentID, eligibility: Self.processableSegmentSQL)
+    }
+
+    private func segmentContext(
+        segmentID: String,
+        eligibility: String
+    ) throws -> SegmentSearchContext? {
+        let target = try connection.prepare(
+            """
+            SELECT a.id, a.root_id, a.relative_path, a.standardized_path,
+                   a.file_size, a.modification_time, a.duration_ms,
+                   a.video_track_count, a.audio_track_count, a.is_playable,
+                   a.fingerprint, a.status, a.error_message,
+                   a.first_seen_at, a.last_seen_at,
+                   a.media_kind, a.pixel_width, a.pixel_height,
+                   s.id, s.asset_id, s.ordinal, s.start_ms, s.end_ms,
+                   s.segmentation_version
+            FROM segment s
+            JOIN media_asset a ON a.id = s.asset_id
+            WHERE s.id = ? AND (\(eligibility))
               AND a.status = 'ready' AND a.invalidated_at IS NULL AND a.is_excluded = 0
             """
         )
@@ -1767,6 +1795,27 @@ extension MediaDatabase {
             asset: asset,
             evidence: try evidence(segmentID: segmentID)
         )
+    }
+
+    /// Stable identity lookup for callers that may span several libraries
+    /// containing the same relative path.
+    public func asset(id: String) throws -> MediaAssetRecord? {
+        let statement = try connection.prepare(
+            """
+            SELECT id, root_id, relative_path, standardized_path,
+                   file_size, modification_time, duration_ms,
+                   video_track_count, audio_track_count, is_playable,
+                   fingerprint, status, error_message,
+                   first_seen_at, last_seen_at,
+                   media_kind, pixel_width, pixel_height
+            FROM media_asset
+            WHERE id = ?
+              AND status = 'ready' AND invalidated_at IS NULL AND is_excluded = 0
+            """
+        )
+        try statement.bind(.text(id), at: 1)
+        guard try statement.step() else { return nil }
+        return assetRecord(from: statement, offset: 0)
     }
 
     /// 只读检索入口：按扫描提交的相对路径取可见就绪资产。

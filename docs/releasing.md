@@ -157,3 +157,12 @@ GitHub Release 和 tag 不覆盖、不复用。若发布产物有问题：
 - 最终 DMG 可挂载并通过映像校验，包含 App、Applications 链接、许可证和安装说明，`Contents/MacOS/` 内含 `MediaMemory` 与 `media-memory-mcp` 两个可执行文件；SHA-256 文件校验通过（`c1f878a2939bca9dc7889db84d059b46d50c0afe7c1407b352599e09795cfda4`，以发布后上传的最终产物回填——GPT UUID 使每次 `hdiutil create` 产物字节不同）；重新挂载敏感扫描未见私钥/`.p12`、数据库、个人绝对路径、测试视频、模型权重或 Bearer 密钥模式；
 - 实机冒烟：发布前同提交 ad-hoc 构建副本在发布者真实库（1,679 个媒体）首启完成 schema v9→v10→v11 原地迁移，主窗口、详情空态、模型设置与 Agent 接入面板实机走查正常（含品牌图标露出）；凭据自动迁移到 `model-credentials.json` 后模型服务配置原样可用；
 - 本版变更：图片一等公民（schema v10）、库级处理队列与 processing_rank（schema v11）、状态面板 v2、MCP 语义检索服务与 Agent 接入面板、凭据存储迁移（D-023）、相对路径筛选、羊毛毡拍立得品牌图标；升级说明见 `Packaging/release-notes-v0.1.5.md`。
+
+## 0.1.6 验收记录（2026-10-13）
+
+- 默认测试：242 项，239 项通过，2 项真实模型测试和 1 项性能测试按显式开关跳过，0 失败；新增回归覆盖凭据迁移、文件快照、分句、代际调度、暂存描述、换名与硬链接身份、MCP 输出及 TOML 配置编辑。独立交叉复审后无未处理的确定缺陷。
+- 连续 build 7/8 的签名稳定性验证通过，公开证书 SHA-256 仍为 `c90b71af651fafe33f62510ca3d163065273f43266df9780e59d79f30ac40411`；Authority 和 designated requirement 与既有发布身份一致。
+- 最终 App 为 `0.1.6 (7)`，主程序和 MCP 均为 arm64；DMG 只读挂载后 `codesign --verify --deep --strict` 通过，包含 App、Applications 链接、许可证和安装说明。
+- 最终 DMG SHA-256：`a66ba0719800022750fbf70cc78fcfb7a3c6594599405fdef8e538a5be5bcb39`；校验附件和 Cask 版本、SHA 与该产物一致。解包扫描未发现本机凭据、私钥、个人路径、数据库、媒体或模型权重；隔离数据目录中的 MCP 握手返回版本 `0.1.6`。
+- 本机原有库升级前已备份；启动新版并通过界面核对版本和媒体库后，13 张数据库表的逐行摘要以及模型配置、凭据文件摘要均与升级前一致。schema 保持 v11，处理保持未运行。未重复执行真实模型处理、NAS 长时间运行和完整新用户安装流程。
+- 本版变更和兼容边界见 `Packaging/release-notes-v0.1.6.md`。

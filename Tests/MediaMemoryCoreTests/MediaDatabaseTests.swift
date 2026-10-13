@@ -68,6 +68,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database!.seedLegacySegmentsForTesting()
         try await database!.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -132,6 +133,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: configuration.embedding.modelID,
             inputVersion: legacyIndexVersion
@@ -260,6 +262,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: original.embedding.modelID,
             inputVersion: legacyIndexVersion
@@ -317,6 +320,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: original.embedding.modelID,
             inputVersion: legacyIndexVersion
@@ -369,6 +373,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: configuration.embedding.modelID,
             inputVersion: legacyIndexVersion
@@ -447,7 +452,7 @@ final class MediaDatabaseTests: XCTestCase {
         XCTAssertNil(incorrectlyAdopted)
     }
 
-    func testScanCreatesStableAssetAndLegacyFallbackSegments() async throws {
+    func testScanCreatesStableAssetWithoutNewFallbackAndPreservesExistingLegacySegments() async throws {
         let temporary = try TemporaryDirectory()
         let database = try MediaDatabase(url: temporary.url.appending(path: "test.sqlite"))
         let root = try await database.addLibraryRoot(
@@ -468,6 +473,11 @@ final class MediaDatabaseTests: XCTestCase {
 
         let assets = try await database.mediaAssets(rootID: root.id)
         XCTAssertEqual(assets.count, 1)
+        let beforeSegmentation = try await database.segments(assetID: try XCTUnwrap(assets.first?.id))
+        XCTAssertTrue(beforeSegmentation.isEmpty, "新素材等待语义分片，不生成随即删除的 V1 占位段")
+
+        // An existing library can still contain the historical generation.
+        try await database.seedLegacySegmentsForTesting()
         let segments = try await database.segments(assetID: try XCTUnwrap(assets.first?.id))
         XCTAssertEqual(segments.map(\.startMS), [0, 20_000, 40_000])
         XCTAssertEqual(segments.map(\.endMS), [20_000, 40_000, 45_001])
@@ -500,6 +510,7 @@ final class MediaDatabaseTests: XCTestCase {
                 assets: [original], unstableFileCount: 0, skippedFileCount: 0, errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         let originalAssets = try await database.mediaAssets(rootID: root.id)
         let originalID = try XCTUnwrap(originalAssets.first?.id)
 
@@ -531,6 +542,7 @@ final class MediaDatabaseTests: XCTestCase {
                 assets: [original], unstableFileCount: 0, skippedFileCount: 0, errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         let originalAssets = try await database.mediaAssets()
         let originalID = try XCTUnwrap(originalAssets.first?.id)
         let changed = ScannedMediaAsset(
@@ -575,6 +587,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
 
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
@@ -749,6 +762,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -801,6 +815,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -892,6 +907,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -944,12 +960,12 @@ final class MediaDatabaseTests: XCTestCase {
         try await database.reconcileDescribeJobs()
         describeProgress = try await database.describeProgress()
         XCTAssertEqual(describeProgress.pending, 0)
-        let currentStale = try await database.staleDescriptionCount(
+        let currentStale = try await database.staleDescriptionAssetCount(
             descriptionModelID: "description-model",
             promptVersion: "prompt-v1"
         )
         XCTAssertEqual(currentStale, 0)
-        let otherModelStale = try await database.staleDescriptionCount(
+        let otherModelStale = try await database.staleDescriptionAssetCount(
             descriptionModelID: "other-model",
             promptVersion: "prompt-v1"
         )
@@ -1008,6 +1024,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -1091,6 +1108,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         let scannedValue = try await database.mediaAssets(rootID: root.id)
         let scanned = try XCTUnwrap(scannedValue.first)
 
@@ -1115,10 +1133,28 @@ final class MediaDatabaseTests: XCTestCase {
         segments = try await database.segments(assetID: scanned.id)
         XCTAssertTrue(segments.isEmpty)
 
-        // 撤销排除后恢复可见并重建分段。
+        // 撤销排除后恢复可见，由语义分片生产者重建片段。
         try await database.restoreAsset(assetID: scanned.id)
         assets = try await database.mediaAssets()
         XCTAssertEqual(assets.count, 1)
+        segments = try await database.segments(assetID: scanned.id)
+        XCTAssertTrue(segments.isEmpty, "撤销排除也不能恢复新 V1 占位段")
+        _ = try await database.reconcileSegmentationJobs(algorithmVersion: "restore-test")
+        guard case .target(let restored) = try await database.claimNextSegmentationJob() else {
+            return XCTFail("撤销排除后必须能重新分片")
+        }
+        try await database.commitSegmentation(
+            claim: restored.job.claimToken,
+            assetID: scanned.id,
+            sourceFingerprint: scanned.fingerprint,
+            algorithmVersion: "restore-test",
+            parametersJSON: "{\"algorithm_version\":\"restore-test\"}",
+            segments: [
+                .init(startMS: 0, endMS: 15_000),
+                .init(startMS: 15_000, endMS: 30_000),
+                .init(startMS: 30_000, endMS: 45_001)
+            ]
+        )
         segments = try await database.segments(assetID: scanned.id)
         XCTAssertEqual(segments.count, 3)
     }
@@ -1139,6 +1175,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -1204,6 +1241,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -1262,6 +1300,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -1370,6 +1409,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -1415,6 +1455,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -1523,6 +1564,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -1598,6 +1640,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -1690,6 +1733,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -1787,6 +1831,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -1871,6 +1916,7 @@ final class MediaDatabaseTests: XCTestCase {
                     errors: []
                 )
             )
+            try await database.seedLegacySegmentsForTesting()
             roots.append(root)
         }
         try await database.reconcileIndexJobs(
@@ -2058,6 +2104,7 @@ final class MediaDatabaseTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -2096,10 +2143,12 @@ final class MediaDatabaseTests: XCTestCase {
     }
 
     private func unwrapTarget(_ claim: JobClaim) throws -> SegmentIndexTarget {
-        guard case .target(let target) = claim else {
-            throw XCTSkip("预期可认领任务，实际：\(claim)")
+        switch claim {
+        case .target(let target):
+            return target
+        case .idle:
+            return try XCTUnwrap(nil, "预期可认领任务，实际：\(claim)")
         }
-        return target
     }
 
     private func commitTestDescription(

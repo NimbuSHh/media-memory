@@ -115,6 +115,7 @@ private struct DescriptionFixture {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         let assets = try await database.mediaAssets(rootID: root.id)
         let asset = try XCTUnwrap(assets.first)
 

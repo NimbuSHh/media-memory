@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import Darwin
 
 public struct ModelCredentials: Equatable, Sendable {
     public var asr: String
@@ -75,6 +76,17 @@ public enum ModelCredentialStore {
         )
     }
 
+    /// Non-interactive readers such as MCP may use existing file credentials,
+    /// but must never initiate migration, show a keychain prompt, or create files.
+    public static func loadStoredModelCredentials(
+        for roles: Set<ModelRole> = Set(ModelRole.allCases)
+    ) throws -> ModelCredentials {
+        try loadStoredModelCredentials(
+            fileURL: ApplicationPaths.modelCredentialsURL(createIfMissing: false),
+            for: roles
+        )
+    }
+
     public static func loadModelCredentialsAsync() async throws -> ModelCredentials {
         try await loadModelCredentialsAsync(for: Set(ModelRole.allCases))
     }
@@ -119,6 +131,18 @@ public enum ModelCredentialStore {
 
     // MARK: - 文件实现
 
+    static func loadStoredModelCredentials(
+        fileURL: URL,
+        for roles: Set<ModelRole>
+    ) throws -> ModelCredentials {
+        guard !roles.isEmpty, !isCredentialStoreDisabled else { return ModelCredentials() }
+        do {
+            return try project(readCredentials(at: fileURL), for: roles)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return ModelCredentials()
+        }
+    }
+
     static func loadModelCredentials(
         fileURL: URL,
         for roles: Set<ModelRole>,
@@ -135,10 +159,21 @@ public enum ModelCredentialStore {
         // 凭据文件缺失时执行一次性 keychain 迁移。即使旧条目全为空也写入
         // 文件：文件存在本身就是"迁移已完成"的标记，避免每次启动重读
         // keychain。迁移读取失败则不落盘，下次启动可重试。
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        // Another caller may have completed migration while this one waited.
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            return try project(readCredentials(at: fileURL), for: roles)
+        }
         let migrated = try keychainReader(Set(ModelRole.allCases))
-        try writeCredentials(migrated, to: fileURL)
-        try? keychainCleaner()
-        return try project(migrated, for: roles)
+        let created = try createCredentialsFileIfAbsent(migrated, at: fileURL)
+        let persisted = try readCredentials(at: fileURL)
+        // Only the caller that published and verified this complete migration
+        // may remove its source. A concurrent writer's file is never replaced.
+        if created, persisted == migrated {
+            try? keychainCleaner()
+        }
+        return try project(persisted, for: roles)
     }
 
     static func saveModelCredentials(
@@ -149,14 +184,46 @@ public enum ModelCredentialStore {
         guard !roles.isEmpty else { return }
         if isCredentialStoreDisabled { return }
 
-        var merged = FileManager.default.fileExists(atPath: fileURL.path)
-            ? (try? readCredentials(at: fileURL)) ?? ModelCredentials()
-            : ModelCredentials()
+        // 读-合并-写必须进程内串行：两次并发保存会从同一底版合并，
+        // 后写者把先写者刚提交的角色无声抹掉。
+        fileLock.lock()
+        defer { fileLock.unlock() }
+
+        var merged = ModelCredentials()
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            do {
+                merged = try readCredentials(at: fileURL)
+            } catch CredentialStoreError.corruptCredentialFile {
+                // D-023：损坏必须显式处理，不允许静默当作空文件重写——
+                // 那会把未提交角色的 key 无声清空。先把损坏字节挪到旁路
+                // 文件保留人工恢复的可能，再以本次提交重建。
+                try quarantineCorruptFile(at: fileURL)
+            }
+        }
         for role in ModelRole.allCases where roles.contains(role) {
             merged[role] = credentials[role]
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
         try writeCredentials(merged, to: fileURL)
+    }
+
+    /// 进程内串行化凭据文件的读-合并-写；跨进程仍是最后写者胜。
+    private static let fileLock = NSLock()
+
+    private static func quarantineCorruptFile(at fileURL: URL) throws {
+        let directory = fileURL.deletingLastPathComponent()
+        let quarantined = directory.appending(
+            path: fileURL.lastPathComponent
+                + ".corrupt-\(Int(Date().timeIntervalSince1970))"
+        )
+        do {
+            try FileManager.default.moveItem(at: fileURL, to: quarantined)
+        } catch {
+            throw CredentialStoreError.cannotQuarantineCorruptFile(
+                path: fileURL.path,
+                reason: error.localizedDescription
+            )
+        }
     }
 
     private static func project(
@@ -193,11 +260,7 @@ public enum ModelCredentialStore {
         _ credentials: ModelCredentials,
         to fileURL: URL
     ) throws {
-        let file = CredentialFile(schema: fileSchema, credentials: credentials.roleKeyedDictionary)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(file)
-
+        let data = try encodeCredentials(credentials)
         let directory = fileURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(
             at: directory,
@@ -215,9 +278,13 @@ public enum ModelCredentialStore {
         }
         do {
             if FileManager.default.fileExists(atPath: fileURL.path) {
-                try FileManager.default.removeItem(at: fileURL)
+                // 原子替换：任何时刻文件系统里都有一份完整凭据。先删后移
+                // 在移动失败（磁盘满、权限、崩溃窗口）时会把新旧文件一起
+                // 丢光，还让并发读取者看到"文件不存在"进而触发钥匙串迁移。
+                _ = try FileManager.default.replaceItemAt(fileURL, withItemAt: temporaryURL)
+            } else {
+                try FileManager.default.moveItem(at: temporaryURL, to: fileURL)
             }
-            try FileManager.default.moveItem(at: temporaryURL, to: fileURL)
         } catch {
             try? FileManager.default.removeItem(at: temporaryURL)
             throw error
@@ -227,6 +294,57 @@ public enum ModelCredentialStore {
             [.posixPermissions: 0o600],
             ofItemAtPath: fileURL.path
         )
+    }
+
+    /// 创建凭据文件但绝不覆盖已存在的文件；返回 false 表示并发创建者已落盘。
+    static func createCredentialsFileIfAbsent(
+        _ credentials: ModelCredentials,
+        at fileURL: URL
+    ) throws -> Bool {
+        let data = try encodeCredentials(credentials)
+        let directory = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true
+        )
+        let temporaryURL = directory.appending(path: ".model-credentials-\(UUID().uuidString).tmp")
+        let descriptor = Darwin.open(temporaryURL.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard descriptor >= 0 else {
+            throw CredentialStoreError.credentialFileWriteFailed(path: temporaryURL.path)
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: temporaryURL)
+        }
+        try handle.write(contentsOf: data)
+        try handle.synchronize()
+        try handle.close()
+
+        // link publishes the complete file atomically and fails with EEXIST;
+        // unlike FileManager.createFile, it cannot truncate a concurrent save.
+        guard Darwin.link(temporaryURL.path, fileURL.path) == 0 else {
+            if errno == EEXIST { return false }
+            throw CredentialStoreError.credentialFileWriteFailed(path: fileURL.path)
+        }
+        // Persist the new directory entry before its keychain source can be
+        // removed; flushing the temporary file alone does not persist the link.
+        let directoryDescriptor = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY)
+        guard directoryDescriptor >= 0 else {
+            throw CredentialStoreError.credentialFileWriteFailed(path: fileURL.path)
+        }
+        defer { Darwin.close(directoryDescriptor) }
+        guard Darwin.fsync(directoryDescriptor) == 0 else {
+            throw CredentialStoreError.credentialFileWriteFailed(path: fileURL.path)
+        }
+        return true
+    }
+
+    private static func encodeCredentials(_ credentials: ModelCredentials) throws -> Data {
+        let file = CredentialFile(schema: fileSchema, credentials: credentials.roleKeyedDictionary)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(file)
     }
 
     private static var isCredentialStoreDisabled: Bool {
@@ -308,6 +426,7 @@ public enum CredentialStoreError: Error, LocalizedError, Sendable {
     case keychainReadFailed(OSStatus)
     case corruptCredentialFile(path: String)
     case credentialFileWriteFailed(path: String)
+    case cannotQuarantineCorruptFile(path: String, reason: String)
 
     public var errorDescription: String? {
         switch self {
@@ -317,6 +436,8 @@ public enum CredentialStoreError: Error, LocalizedError, Sendable {
             "本机凭据文件无法解析：\(path)。请在模型设置中重新保存 API key 以重建该文件。"
         case let .credentialFileWriteFailed(path):
             "无法写入凭据文件：\(path)。"
+        case let .cannotQuarantineCorruptFile(path, reason):
+            "凭据文件损坏且无法旁路备份（\(path)，\(reason)）。已放弃本次写入以避免覆盖，请手动处理该文件后重试。"
         }
     }
 }

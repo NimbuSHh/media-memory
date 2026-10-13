@@ -495,7 +495,9 @@ public struct JobDashboardSnapshot: Sendable {
     public let failures: [FailedJobSummary]
     public let indexingProgress: IndexingProgress
     public let describeProgress: IndexingProgress
-    public let staleDescriptionCount: Int
+    /// 存在配置性过期描述（prompt/模型已变）的媒体数量；媒体口径，
+    /// 与状态面板的其余计数一致。
+    public let staleDescriptionAssetCount: Int
     public let processingSummaries: [String: AssetProcessingSummary]
 
     public init(
@@ -503,14 +505,14 @@ public struct JobDashboardSnapshot: Sendable {
         failures: [FailedJobSummary],
         indexingProgress: IndexingProgress,
         describeProgress: IndexingProgress,
-        staleDescriptionCount: Int,
+        staleDescriptionAssetCount: Int,
         processingSummaries: [String: AssetProcessingSummary]
     ) {
         self.jobs = jobs
         self.failures = failures
         self.indexingProgress = indexingProgress
         self.describeProgress = describeProgress
-        self.staleDescriptionCount = staleDescriptionCount
+        self.staleDescriptionAssetCount = staleDescriptionAssetCount
         self.processingSummaries = processingSummaries
     }
 }

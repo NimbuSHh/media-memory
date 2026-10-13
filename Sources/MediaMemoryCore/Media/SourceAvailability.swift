@@ -83,6 +83,14 @@ public actor SourceCircuitBoard {
         !circuits.isEmpty
     }
 
+    /// Call after the library's readers have stopped and its database removal
+    /// has committed. A removed source must not keep unrelated libraries parked.
+    public func removeRoot(_ rootID: String) {
+        circuits[rootID] = nil
+        badRecoveryCycles[rootID] = nil
+        generations[rootID] = nil
+    }
+
     /// 定向恢复（重新授权 / 权威重扫）的解除入口：代际必须匹配，防止旧的
     /// 恢复回调误清更新一轮断路。
     @discardableResult

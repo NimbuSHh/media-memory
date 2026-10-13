@@ -137,7 +137,10 @@ public struct MediaScanner: Sendable {
 
     /// 刷新管线第一步：枚举目录并记录每个候选文件的元数据快照。
     /// 只读目录与 stat，不读文件内容、不探测媒体。
-    public func enumerateRoot(rootURL: URL) throws -> MediaScanEnumeration {
+    /// Directory enumeration may block on a network volume. Always leave the
+    /// caller's actor while retaining its cancellation state.
+    @concurrent
+    public func enumerateRoot(rootURL: URL) async throws -> MediaScanEnumeration {
         try Task.checkCancellation()
         let root = rootURL.standardizedFileURL
         let rootValues = try root.resourceValues(forKeys: [.isDirectoryKey])

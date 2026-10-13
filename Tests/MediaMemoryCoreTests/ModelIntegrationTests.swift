@@ -91,6 +91,9 @@ final class ModelIntegrationTests: XCTestCase {
             workRoot: workRoot
         )
         let sourceCache = LocalSourceCache(workRoot: workRoot, minimumFreeBytes: 0)
+        let segmenter = ContentSegmenter(database: database, sourceCache: sourceCache)
+        let segmentationSummary = try await segmenter.runUntilIdle()
+        XCTAssertEqual(segmentationSummary.failed, 0)
         let indexer = SegmentIndexer(
             database: database,
             configuration: configuration,

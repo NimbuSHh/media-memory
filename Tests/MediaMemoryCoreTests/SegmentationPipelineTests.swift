@@ -170,6 +170,7 @@ final class SegmentationPipelineTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -468,6 +469,7 @@ final class SegmentationPipelineTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
 
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
@@ -554,6 +556,7 @@ final class SegmentationPipelineTests: XCTestCase {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -618,6 +621,203 @@ final class SegmentationPipelineTests: XCTestCase {
         XCTAssertTrue(afterDescriptions.isEmpty)
     }
 
+    func testActivationRetiresOldJobsAndModelChangesCannotBlockNextAsset() async throws {
+        let temporary = try SegmentationTemporaryDirectory()
+        let url = temporary.url.appending(path: "test.sqlite")
+        let database = try MediaDatabase(url: url)
+        let root = try await database.addLibraryRoot(path: temporary.url.path, bookmark: Data([1]))
+        try await database.applyScan(
+            rootID: root.id,
+            result: MediaScanResult(
+                assets: [
+                    scannedAsset(path: "/synthetic/a.mp4", durationMS: 40_000, fingerprint: "a"),
+                    scannedAsset(path: "/synthetic/b.mp4", durationMS: 10_000, fingerprint: "b")
+                ],
+                unstableFileCount: 0,
+                skippedFileCount: 0,
+                errors: []
+            )
+        )
+        _ = try await database.reconcileSegmentationJobs(algorithmVersion: "generation-2")
+        let original = try segmentationTarget(try await database.claimNextSegmentationJob())
+        let beforePlanning = try await database.segments(assetID: original.asset.id)
+        XCTAssertTrue(beforePlanning.isEmpty, "新素材必须直接进入语义分片")
+        try await database.commitSegmentation(
+            claim: original.job.claimToken,
+            assetID: original.asset.id,
+            sourceFingerprint: original.asset.fingerprint,
+            algorithmVersion: "generation-2",
+            parametersJSON: "{\"algorithm_version\":\"generation-2\"}",
+            segments: [.init(startMS: 0, endMS: 20_000), .init(startMS: 20_000, endMS: 40_000)]
+        )
+        try await database.reconcileIndexJobs(embeddingModelID: "embedding-model", inputVersion: "pipeline-v1")
+        for _ in 0..<2 {
+            try await commitIndex(database: database, target: indexTarget(try await database.claimNextIndexJob()), text: "original")
+        }
+        try await database.reconcileDescribeJobs()
+        let oldRunning = try indexTarget(try await database.claimNextDescribeJob())
+        let oldRevision = try XCTUnwrap(oldRunning.descriptionInputRevision)
+        // Leave one description running and another pending at cutover.
+        _ = try await database.reconcileSegmentationJobs(algorithmVersion: "generation-3")
+        let replacement = try segmentationTarget(try await database.claimNextSegmentationJob())
+        try await database.commitSegmentation(
+            claim: replacement.job.claimToken,
+            assetID: replacement.asset.id,
+            sourceFingerprint: replacement.asset.fingerprint,
+            algorithmVersion: "generation-3",
+            parametersJSON: "{\"algorithm_version\":\"generation-3\"}",
+            segments: [.init(startMS: 0, endMS: 40_000)]
+        )
+        try await database.reconcileIndexJobs(embeddingModelID: "embedding-model", inputVersion: "pipeline-v1")
+        try await commitIndex(database: database, target: indexTarget(try await database.claimNextIndexJob()), text: "replacement")
+        let activated = try await database.activateReadySegmentation(assetID: original.asset.id)
+        XCTAssertTrue(activated)
+
+        do {
+            try await database.completeDescribeJob(claim: oldRunning.job.claimToken, expectedInputRevision: oldRevision)
+            XCTFail("已退役代际的运行 claim 必须在切代事务中失效")
+        } catch MediaDatabaseDerivationError.staleClaim {
+            // Expected: the old execution cannot commit after cutover.
+        }
+        let inspection = try SQLiteConnection(url: url)
+        let retired = try inspection.prepare(
+            """
+            SELECT count(*) FROM job j JOIN segment s ON s.id = j.segment_id
+            WHERE s.is_active = 0 AND j.kind = 'describe_segment' AND j.status = 'cancelled'
+            """
+        )
+        XCTAssertTrue(try retired.step())
+        XCTAssertEqual(retired.integer(at: 0), 2)
+        XCTAssertFalse(try retired.step())
+
+        try await database.reconcileDescribeJobs()
+        try await commitDescription(database: database, target: indexTarget(try await database.claimNextDescribeJob()))
+
+        // A recipe update must requeue only the live generation, even though
+        // the retained rollback generation still contains old embeddings.
+        try await database.reconcileIndexJobs(embeddingModelID: "embedding-v2", inputVersion: "pipeline-v2")
+        let reindex = try indexTarget(try await database.claimNextIndexJob())
+        XCTAssertEqual(reindex.segment.segmentationVersion, 3)
+        try await commitIndex(
+            database: database,
+            target: reindex,
+            text: "updated model",
+            embeddingModelID: "embedding-v2",
+            inputVersion: "pipeline-v2"
+        )
+        try await database.reconcileDescribeJobs()
+        try await commitDescription(database: database, target: indexTarget(try await database.claimNextDescribeJob()))
+        try await database.retryFailedJobs(kind: .indexSegment)
+        try await database.retryFailedJobs(kind: .describeSegment)
+        let obsoletePending = try inspection.prepare(
+            """
+            SELECT count(*) FROM job j JOIN segment s ON s.id = j.segment_id
+            WHERE s.is_active = 0 AND j.status IN ('pending', 'running')
+            """
+        )
+        XCTAssertTrue(try obsoletePending.step())
+        XCTAssertEqual(obsoletePending.integer(at: 0), 0)
+        XCTAssertFalse(try obsoletePending.step())
+        let retained = try await database.hasActiveProcessingWork(
+            assetID: original.asset.id,
+            requiresEvidence: true,
+            requiresDescriptions: true
+        )
+        XCTAssertFalse(retained, "已完成素材不能被回滚代际的不可认领任务占住缓存")
+        let nextAsset = try segmentationTarget(try await database.claimNextSegmentationJob())
+        XCTAssertEqual(nextAsset.asset.relativePath, "b.mp4", "后续素材必须能继续推进")
+    }
+
+    func testDescriptionServiceConsumesStagedEvidenceBeforeSearchActivation() async throws {
+        let temporary = try SegmentationTemporaryDirectory()
+        let database = try MediaDatabase(url: temporary.url.appending(path: "test.sqlite"))
+        let root = try await database.addLibraryRoot(path: temporary.url.path, bookmark: Data([1]))
+        try await database.applyScan(
+            rootID: root.id,
+            result: MediaScanResult(
+                assets: [scannedAsset(path: "/synthetic/a.mp4", durationMS: 20_000, fingerprint: "stable")],
+                unstableFileCount: 0,
+                skippedFileCount: 0,
+                errors: []
+            )
+        )
+        _ = try await database.reconcileSegmentationJobs(algorithmVersion: "generation-2")
+        let original = try segmentationTarget(try await database.claimNextSegmentationJob())
+        try await database.commitSegmentation(
+            claim: original.job.claimToken,
+            assetID: original.asset.id,
+            sourceFingerprint: original.asset.fingerprint,
+            algorithmVersion: "generation-2",
+            parametersJSON: "{\"algorithm_version\":\"generation-2\"}",
+            segments: [.init(startMS: 0, endMS: 20_000)]
+        )
+        try await database.reconcileIndexJobs(embeddingModelID: "embedding-model", inputVersion: "pipeline-v1")
+        try await commitIndex(database: database, target: indexTarget(try await database.claimNextIndexJob()), text: "original")
+        try await database.reconcileDescribeJobs()
+        try await commitDescription(database: database, target: indexTarget(try await database.claimNextDescribeJob()))
+        _ = try await database.reconcileSegmentationJobs(algorithmVersion: "generation-3")
+        let replacement = try segmentationTarget(try await database.claimNextSegmentationJob())
+        try await database.commitSegmentation(
+            claim: replacement.job.claimToken,
+            assetID: replacement.asset.id,
+            sourceFingerprint: replacement.asset.fingerprint,
+            algorithmVersion: "generation-3",
+            parametersJSON: "{\"algorithm_version\":\"generation-3\"}",
+            segments: [.init(startMS: 0, endMS: 10_000), .init(startMS: 10_000, endMS: 20_000)]
+        )
+        try await database.reconcileIndexJobs(embeddingModelID: "embedding-model", inputVersion: "pipeline-v1")
+        try await commitIndex(database: database, target: indexTarget(try await database.claimNextIndexJob()), text: "staged")
+        try await database.reconcileDescribeJobs()
+        let staged = try indexTarget(try await database.claimNextDescribeJob())
+        let searchContext = try await database.searchContext(segmentID: staged.segment.id)
+        XCTAssertNil(searchContext, "暂存代际仍不能作为活动检索上下文")
+        let descriptionContext = try await database.descriptionContext(segmentID: staged.segment.id)
+        let context = try XCTUnwrap(descriptionContext)
+        let frames = try await database.segmentFrames(segmentID: staged.segment.id)
+        let endpoint = URL(string: "http://127.0.0.1:1/unreachable")!
+        let configuration = ModelConfiguration(
+            asr: .init(transport: .openAITranscription, endpointURL: endpoint, modelID: "asr"),
+            aligner: .init(transport: .mediaMemoryAlignment, endpointURL: endpoint, modelID: "aligner"),
+            embedding: .init(transport: .mediaMemoryEmbedding, endpointURL: endpoint, modelID: "embedding"),
+            description: .init(transport: .openAIChatCompletion, endpointURL: endpoint, modelID: "description"),
+            localWorker: nil
+        )
+        let inputVersion = DescriptionService.inputVersion(
+            context: context,
+            frames: frames,
+            modelID: configuration.description.derivationID
+        )
+        // Save a matching cache after claim so the real service can exercise
+        // input preparation and atomic completion without any media/model I/O.
+        try await database.saveDescription(
+            segmentID: staged.segment.id,
+            sourceFingerprint: staged.asset.fingerprint,
+            expectedInputRevision: try XCTUnwrap(staged.descriptionInputRevision),
+            modelID: configuration.description.derivationID,
+            runtimeVersion: "test",
+            promptVersion: DescriptionService.promptVersion,
+            inputVersion: inputVersion,
+            description: .init(summary: "staged cached description", visibleDetails: [], uncertainty: [])
+        )
+        let runtime = try LocalModelRuntime(configuration: configuration, apiKey: "", workRoot: temporary.url)
+        let cache = LocalSourceCache(workRoot: temporary.url) { _ in
+            throw SegmentationFixtureError.unexpectedSourceRead
+        }
+        let service = DescriptionService(
+            database: database,
+            configuration: configuration,
+            runtime: runtime,
+            sourceCache: cache,
+            workRoot: temporary.url
+        )
+        let saved = try await service.description(for: staged)
+        XCTAssertEqual(saved.description.summary, "staged cached description")
+        let nextDescription = try await database.claimNextDescribeJob()
+        XCTAssertEqual(nextDescription, .idle, "完成的暂存描述不能因 missingSegment 原地重试")
+        let activated = try await database.activateReadySegmentation(assetID: original.asset.id)
+        XCTAssertFalse(activated, "还有一段未建库，搜索切代仍应等待")
+    }
+
     private func scannedAsset(
         path: String,
         durationMS: Int64,
@@ -642,23 +842,29 @@ final class SegmentationPipelineTests: XCTestCase {
     private func segmentationTarget(
         _ claim: AssetSegmentationClaim
     ) throws -> AssetSegmentationTarget {
-        guard case let .target(target) = claim else {
-            throw XCTSkip("预期可认领分片任务")
+        switch claim {
+        case .target(let target):
+            return target
+        case .idle:
+            return try XCTUnwrap(nil, "预期可认领分片任务")
         }
-        return target
     }
 
     private func indexTarget(_ claim: JobClaim) throws -> SegmentIndexTarget {
-        guard case let .target(target) = claim else {
-            throw XCTSkip("预期可认领建库任务")
+        switch claim {
+        case .target(let target):
+            return target
+        case .idle:
+            return try XCTUnwrap(nil, "预期可认领建库任务")
         }
-        return target
     }
 
     private func commitIndex(
         database: MediaDatabase,
         target: SegmentIndexTarget,
-        text: String
+        text: String,
+        embeddingModelID: String = "embedding-model",
+        inputVersion: String = "pipeline-v1"
     ) async throws {
         try await database.commitIndexOutput(
             claim: target.job.claimToken,
@@ -685,10 +891,24 @@ final class SegmentationPipelineTests: XCTestCase {
                 embedding: EmbeddingVector(values: [0.6, 0.8], norm: 1),
                 asrModelID: "asr-model",
                 alignerModelID: "aligner-model",
-                embeddingModelID: "embedding-model",
+                embeddingModelID: embeddingModelID,
                 runtimeVersion: "test"
             ),
-            inputVersion: "pipeline-v1"
+            inputVersion: inputVersion
+        )
+    }
+
+    private func commitDescription(database: MediaDatabase, target: SegmentIndexTarget) async throws {
+        try await database.commitDescription(
+            claim: target.job.claimToken,
+            segmentID: target.segment.id,
+            sourceFingerprint: target.asset.fingerprint,
+            expectedInputRevision: try XCTUnwrap(target.descriptionInputRevision),
+            modelID: "description-model",
+            runtimeVersion: "test",
+            promptVersion: "prompt-v1",
+            inputVersion: "description-v1",
+            description: .init(summary: "fixture description", visibleDetails: [], uncertainty: [])
         )
     }
 
@@ -719,6 +939,7 @@ final class SegmentationPipelineTests: XCTestCase {
 
 private enum SegmentationFixtureError: Error {
     case detectorFailed
+    case unexpectedSourceRead
 }
 
 private final class SegmentationTemporaryDirectory {

@@ -181,9 +181,7 @@ public actor MediaDatabase {
                 _ = try missing.step()
             }
 
-            for asset in result.assets {
-                try upsert(asset: asset, rootID: rootID, seenAt: scannedAt)
-            }
+            try applyScannedAssets(result.assets, rootID: rootID, seenAt: scannedAt)
 
             if result.isAuthoritativeComplete {
                 let root = try connection.prepare(
@@ -297,9 +295,12 @@ public actor MediaDatabase {
                 _ = try restore.step()
             }
 
-            for asset in probed.assets {
-                try upsert(asset: asset, rootID: rootID, seenAt: scannedAt)
-            }
+            try applyScannedAssets(
+                probed.assets,
+                rootID: rootID,
+                preservingPaths: Set(unchangedRelativePaths),
+                seenAt: scannedAt
+            )
 
             if isAuthoritative {
                 let root = try connection.prepare(
@@ -566,7 +567,8 @@ public actor MediaDatabase {
     private func root(path: String) throws -> LibraryRootRecord? {
         let statement = try connection.prepare(
             """
-            SELECT id, path, kind, bookmark, is_enabled, created_at, last_scan_at
+            SELECT id, path, kind, bookmark, is_enabled, created_at, last_scan_at,
+                   processing_rank
             FROM library_root WHERE path = ?
             """
         )
@@ -585,28 +587,42 @@ public actor MediaDatabase {
             bookmark: bookmark,
             isEnabled: statement.integer(at: 4) != 0,
             createdAt: Date(timeIntervalSince1970: statement.real(at: 5)),
-            lastScanAt: lastScan > 0 ? Date(timeIntervalSince1970: lastScan) : nil
+            lastScanAt: lastScan > 0 ? Date(timeIntervalSince1970: lastScan) : nil,
+            processingRank: Int(statement.integer(at: 7))
         )
     }
 
-    private func upsert(asset: ScannedMediaAsset, rootID: String, seenAt: Date) throws {
-        let existing = try existingAsset(
-            rootID: rootID,
-            relativePath: asset.relativePath,
-            fileIdentifier: asset.fileIdentifier
-        )
+    private func upsert(
+        asset: ScannedMediaAsset,
+        existing: ExistingAsset?,
+        rootID: String,
+        seenAt: Date
+    ) throws {
         let assetID = existing?.id ?? UUID().uuidString
         let firstSeenAt = existing?.firstSeenAt ?? seenAt
-        // 时长是探测产物而非内容身份：只有指纹变化（或缺失段）才直接重建；
+        // 时长是探测产物而非内容身份：只有指纹变化才直接失效旧代际；
         // 同指纹下的时长漂移走覆盖锚定判定，绝不先删可用语义代际。
         let contentChanged = existing == nil || existing?.fingerprint != asset.fingerprint
-        let needsNewSegments = contentChanged
-            || (asset.status == .ready && existing?.segmentCount == 0)
 
-        if needsNewSegments, existing != nil, !(try isExcluded(assetID: assetID)) {
+        if contentChanged, existing != nil, !(try isExcluded(assetID: assetID)) {
+            // 只有内容身份变化才整体清段：活动、暂存与回滚代际全部失效。
             let delete = try connection.prepare("DELETE FROM segment WHERE asset_id = ?")
             try delete.bind(.text(assetID), at: 1)
             _ = try delete.step()
+            // 段没了，分片运行记录一并回收，维持"running 分片运行必有段"
+            // 的不变量；否则孤儿 run 会把 reconcile 的重置/入队双双挡死。
+            let pruneRuns = try connection.prepare(
+                """
+                DELETE FROM derivation_run
+                WHERE asset_id = ? AND kind = 'segmentation'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM segment s
+                    WHERE s.segmentation_run_id = derivation_run.id
+                  )
+                """
+            )
+            try pruneRuns.bind(.text(assetID), at: 1)
+            _ = try pruneRuns.step()
         }
 
         // 同指纹时长漂移：探测值与当前活动代际覆盖的偏差在容差内视为
@@ -685,13 +701,9 @@ public actor MediaDatabase {
         }
         _ = try statement.step()
 
-        // V1 兼容段只服务"语义分析完成前视频可搜"的窗口；图片没有扫描期
-        // 兼容段，直接等待单段语义代际。
-        if needsNewSegments, asset.status == .ready, asset.durationMS > 0,
-           asset.mediaKind == .video,
-           !(try isExcluded(assetID: assetID)) {
-            try createLegacyFallbackSegments(assetID: assetID, durationMS: authoritativeDurationMS)
-        }
+        // New and changed media wait for the semantic producer. Existing V1
+        // generations remain readable, but scans no longer manufacture empty
+        // fixed-size ranges that reconciliation immediately discards.
     }
 
     private func lastActiveSegmentEndMS(assetID: String) throws -> Int64 {
@@ -747,33 +759,13 @@ public actor MediaDatabase {
         }
     }
 
-    /// 撤销排除：视频重新进入库并重新分段。
+    /// 撤销排除：媒体重新进入库，由语义生产者重新分段。
     public func restoreAsset(assetID: String) throws {
-        try connection.inTransaction {
-            let statement = try connection.prepare(
-                "UPDATE media_asset SET is_excluded = 0 WHERE id = ?"
-            )
-            try statement.bind(.text(assetID), at: 1)
-            _ = try statement.step()
-            let asset = try connection.prepare(
-                """
-                SELECT duration_ms, status,
-                       (SELECT count(*) FROM segment
-                        WHERE asset_id = media_asset.id AND is_active = 1)
-                FROM media_asset WHERE id = ?
-                """
-            )
-            try asset.bind(.text(assetID), at: 1)
-            guard try asset.step(),
-                  asset.text(at: 1) == MediaAssetStatus.ready.rawValue,
-                  asset.integer(at: 0) > 0 else { return }
-            let durationMS = asset.integer(at: 0)
-            guard asset.integer(at: 2) == 0 else { return }
-            let delete = try connection.prepare("DELETE FROM segment WHERE asset_id = ?")
-            try delete.bind(.text(assetID), at: 1)
-            _ = try delete.step()
-            try createLegacyFallbackSegments(assetID: assetID, durationMS: durationMS)
-        }
+        let statement = try connection.prepare(
+            "UPDATE media_asset SET is_excluded = 0 WHERE id = ?"
+        )
+        try statement.bind(.text(assetID), at: 1)
+        _ = try statement.step()
     }
 
     /// 重跑整个视频：把已结束的证据任务重置为待处理。
@@ -848,103 +840,133 @@ public actor MediaDatabase {
 
     private struct ExistingAsset {
         let id: String
+        let relativePath: String
+        let fileIdentifier: String?
         let fingerprint: String
         let durationMS: Int64
-        let status: MediaAssetStatus
         let firstSeenAt: Date
-        let segmentCount: Int
     }
 
-    private func existingAsset(
+    private struct ScanAssetAssignment {
+        let asset: ScannedMediaAsset
+        var existing: ExistingAsset?
+    }
+
+    /// Match the batch before changing any paths, then vacate moving names
+    /// before applying their final values. Swaps and rename cycles therefore
+    /// preserve asset IDs without hitting UNIQUE(root_id, relative_path).
+    /// The caller owns the transaction; temporary names are never visible.
+    private func applyScannedAssets(
+        _ assets: [ScannedMediaAsset],
         rootID: String,
-        relativePath: String,
-        fileIdentifier: String?
-    ) throws -> ExistingAsset? {
-        if let fileIdentifier, !fileIdentifier.isEmpty {
-            let byIdentifier = try connection.prepare(
-                """
-                SELECT id, fingerprint, duration_ms, status, first_seen_at,
-                       (SELECT count(*) FROM segment
-                        WHERE asset_id = media_asset.id AND is_active = 1)
-                FROM media_asset
-                WHERE root_id = ? AND file_identifier = ?
-                LIMIT 1
-                """
+        preservingPaths: Set<String> = [],
+        seenAt: Date
+    ) throws {
+        guard !assets.isEmpty else { return }
+        let query = try connection.prepare(
+            """
+            SELECT id, relative_path, file_identifier, fingerprint, duration_ms, first_seen_at
+            FROM media_asset
+            WHERE root_id = ?
+            ORDER BY relative_path
+            """
+        )
+        try query.bind(.text(rootID), at: 1)
+        var byPath: [String: ExistingAsset] = [:]
+        var byIdentifier: [String: [ExistingAsset]] = [:]
+        while try query.step() {
+            guard let id = query.text(at: 0),
+                  let relativePath = query.text(at: 1),
+                  let fingerprint = query.text(at: 3) else { continue }
+            let existing = ExistingAsset(
+                id: id,
+                relativePath: relativePath,
+                fileIdentifier: query.text(at: 2),
+                fingerprint: fingerprint,
+                durationMS: query.integer(at: 4),
+                firstSeenAt: Date(timeIntervalSince1970: query.real(at: 5))
             )
-            try byIdentifier.bind(.text(rootID), at: 1)
-            try byIdentifier.bind(.text(fileIdentifier), at: 2)
-            if let existing = try existingAsset(from: byIdentifier) {
-                return existing
+            byPath[relativePath] = existing
+            if let identifier = existing.fileIdentifier, !identifier.isEmpty {
+                byIdentifier[identifier, default: []].append(existing)
             }
         }
 
-        let byPath = try connection.prepare(
-            """
-            SELECT id, fingerprint, duration_ms, status, first_seen_at,
-                   (SELECT count(*) FROM segment
-                    WHERE asset_id = media_asset.id AND is_active = 1)
-            FROM media_asset
-            WHERE root_id = ? AND relative_path = ?
-            LIMIT 1
-            """
-        )
-        try byPath.bind(.text(rootID), at: 1)
-        try byPath.bind(.text(relativePath), at: 2)
-        return try existingAsset(from: byPath)
-    }
-
-    private func existingAsset(from statement: SQLiteStatement) throws -> ExistingAsset? {
-        guard try statement.step(),
-              let id = statement.text(at: 0),
-              let fingerprint = statement.text(at: 1),
-              let statusText = statement.text(at: 3),
-              let status = MediaAssetStatus(rawValue: statusText) else {
-            return nil
+        var assignments = assets.sorted { $0.relativePath < $1.relativePath }
+            .map { ScanAssetAssignment(asset: $0, existing: nil) }
+        // A refresh only probes changed paths. An unprobed, unchanged hard link
+        // must keep its row even when a new path has the same file identifier.
+        let preservedIDs = Set(preservingPaths.compactMap { byPath[$0]?.id })
+        var usedIDs = preservedIDs
+        // Reserve exact matches first: hard links can share a file identifier,
+        // but every observed path must retain its own asset row.
+        for index in assignments.indices {
+            let asset = assignments[index].asset
+            guard let existing = byPath[asset.relativePath],
+                  let identifier = asset.fileIdentifier, !identifier.isEmpty,
+                  existing.fileIdentifier == identifier else { continue }
+            assignments[index].existing = existing
+            usedIDs.insert(existing.id)
         }
-        return ExistingAsset(
-            id: id,
-            fingerprint: fingerprint,
-            durationMS: statement.integer(at: 2),
-            status: status,
-            firstSeenAt: Date(timeIntervalSince1970: statement.real(at: 4)),
-            segmentCount: Int(statement.integer(at: 5))
-        )
-    }
-
-    /// V1 compatibility only. Once a `segment_asset` job exists these ranges
-    /// are ineligible for model work; they merely preserve old searchable data
-    /// until a content-aware generation has been staged and activated.
-    private func createLegacyFallbackSegments(assetID: String, durationMS: Int64) throws {
-        let segmentLength: Int64 = 20_000
-        let count = Self.legacyFallbackSegmentCount(durationMS: durationMS)
-        guard count > 0 else {
-            return
+        // Assign every known file identity before any path-only replacement.
+        // Otherwise a newly created file at an old path can steal the identity
+        // of a later candidate that moved from that path.
+        for index in assignments.indices where assignments[index].existing == nil {
+            let asset = assignments[index].asset
+            let identityMatch = asset.fileIdentifier.flatMap { identifier in
+                byIdentifier[identifier]?.first { !usedIDs.contains($0.id) }
+            }
+            if let existing = identityMatch {
+                assignments[index].existing = existing
+                usedIDs.insert(existing.id)
+            }
+        }
+        for index in assignments.indices where assignments[index].existing == nil {
+            let pathMatch = byPath[assignments[index].asset.relativePath].flatMap {
+                usedIDs.contains($0.id) ? nil : $0
+            }
+            if let existing = pathMatch {
+                assignments[index].existing = existing
+                usedIDs.insert(existing.id)
+            }
         }
 
-        for ordinal in 0..<count {
-            let start = Int64(ordinal) * segmentLength
-            let end = min(start + segmentLength, durationMS)
-            let statement = try connection.prepare(
-                """
-                INSERT INTO segment (
-                    id, asset_id, ordinal, start_ms, end_ms, segmentation_version,
-                    segmentation_run_id, is_active
-                ) VALUES (?, ?, ?, ?, ?, 1, NULL, 1)
-                """
+        // A destination whose old file has disappeared is an ordinary path
+        // replacement, not a rename cycle. Reuse that destination row rather
+        // than deleting it merely to satisfy uniqueness. Resolve chains until
+        // every occupied destination either stays in place or moves elsewhere.
+        var changed: Bool
+        repeat {
+            changed = false
+            let assignedIDs = Set(assignments.compactMap { $0.existing?.id }).union(preservedIDs)
+            for index in assignments.indices {
+                guard let owner = byPath[assignments[index].asset.relativePath],
+                      owner.id != assignments[index].existing?.id,
+                      !assignedIDs.contains(owner.id) else { continue }
+                assignments[index].existing = owner
+                changed = true
+            }
+        } while changed
+
+        for assignment in assignments {
+            guard let existing = assignment.existing,
+                  existing.relativePath != assignment.asset.relativePath else { continue }
+            let move = try connection.prepare(
+                "UPDATE media_asset SET relative_path = ? WHERE id = ? AND root_id = ?"
             )
-            try statement.bind(.text("\(assetID):v1:\(ordinal)"), at: 1)
-            try statement.bind(.text(assetID), at: 2)
-            try statement.bind(.integer(Int64(ordinal)), at: 3)
-            try statement.bind(.integer(start), at: 4)
-            try statement.bind(.integer(end), at: 5)
-            _ = try statement.step()
+            try move.bind(.text(".media-memory-scan-\(UUID().uuidString)"), at: 1)
+            try move.bind(.text(existing.id), at: 2)
+            try move.bind(.text(rootID), at: 3)
+            _ = try move.step()
         }
-    }
-
-    private static func legacyFallbackSegmentCount(durationMS: Int64) -> Int {
-        let segmentLength: Int64 = 20_000
-        guard durationMS > 0 else { return 0 }
-        return Int((durationMS + segmentLength - 1) / segmentLength)
+        for assignment in assignments {
+            try upsert(
+                asset: assignment.asset,
+                existing: assignment.existing,
+                rootID: rootID,
+                seenAt: seenAt
+            )
+        }
     }
 
     private static func migrate(_ connection: SQLiteConnection) throws {

@@ -218,6 +218,7 @@ private final class SearchFixture: @unchecked Sendable {
                 errors: []
             )
         )
+        try await database.seedLegacySegmentsForTesting()
         let inputVersion = SegmentIndexer.inputVersion(for: configuration)
         try await database.reconcileIndexJobs(
             embeddingModelID: configuration.embedding.derivationID,

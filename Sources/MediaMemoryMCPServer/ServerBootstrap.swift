@@ -3,7 +3,22 @@ import MediaMemoryCore
 
 /// MCP 服务器默认身份。版本随应用 release 一起推进。
 public enum MediaMemoryMCPServerDefaults {
-    public static let identity = MCPServerIdentity(name: "media-memory", version: "0.1.0")
+    public static let identity = MCPServerIdentity(
+        name: "media-memory",
+        version: applicationVersion(executableURL: Bundle.main.executableURL)
+    )
+
+    /// 发布时与宿主 app 共用 Info.plist；命令行开发构建没有 app 版本。
+    static func applicationVersion(executableURL: URL?) -> String {
+        guard let executableURL else { return "development" }
+        let infoURL = executableURL.deletingLastPathComponent()
+            .deletingLastPathComponent().appending(component: "Info.plist")
+        guard let data = try? Data(contentsOf: infoURL),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let version = info["CFBundleShortVersionString"] as? String,
+              !version.isEmpty else { return "development" }
+        return version
+    }
 
     /// initialize 握手可协商的 legacy 版本，最新优先。
     public static let legacyProtocolVersions = [
@@ -74,15 +89,16 @@ public enum MediaMemoryMCPServices {
         // MEDIA_MEMORY_DISABLE_CREDENTIAL_STORE=1。
         var semanticNote: String?
         let credentials: ModelCredentials
-        if configuration.embedding.transport == .mediaMemoryEmbedding {
+        if configuration.embedding.transport == .mediaMemoryEmbedding,
+           configuration.embedding.authentication == .bearer {
             do {
-                credentials = try ModelCredentialStore.loadModelCredentials()
+                credentials = try ModelCredentialStore.loadStoredModelCredentials(for: [.embedding])
             } catch {
                 credentials = ModelCredentials()
                 semanticNote = "凭据读取失败，语义检索将自动降级为关键词检索（\(error.localizedDescription)）。"
             }
             if credentials.embedding.isEmpty {
-                semanticNote = "embedding 走 HTTP 且未配置密钥；若端点要求鉴权，语义检索将自动降级为关键词检索。"
+                semanticNote = "embedding 已启用 Bearer 鉴权但凭据文件中没有密钥；请先在应用的模型设置中保存凭据，语义检索将自动降级为关键词检索。"
             }
         } else {
             credentials = ModelCredentials()

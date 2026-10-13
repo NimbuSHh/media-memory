@@ -3,7 +3,7 @@ import Foundation
 @testable import MediaMemoryMCPServer
 
 /// 端到端会话测试的数据底座：与 SearchServiceTests 的 SearchFixture 相同的
-/// 提交路径（扫描 → 建库任务 → 证据+向量原子提交），随后按生产拓扑打开
+/// 提交路径（扫描 → 语义分片 → 建库任务 → 证据+向量原子提交），随后按生产拓扑打开
 /// 只读连接供检索服务使用。
 final class MCPSearchFixture: @unchecked Sendable {
     enum FixtureError: Error {
@@ -14,6 +14,8 @@ final class MCPSearchFixture: @unchecked Sendable {
     let databaseURL: URL
     let configuration: ModelConfiguration
     let segmentID: String
+    let assetID: String
+    let writer: MediaDatabase
 
     init() async throws {
         root = FileManager.default.temporaryDirectory.appending(
@@ -22,7 +24,7 @@ final class MCPSearchFixture: @unchecked Sendable {
         )
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         databaseURL = root.appending(path: "test.sqlite")
-        let writer = try MediaDatabase(url: databaseURL)
+        writer = try MediaDatabase(url: databaseURL)
         configuration = ModelConfiguration(
             schemaVersion: 1,
             omlx: .init(
@@ -62,6 +64,18 @@ final class MCPSearchFixture: @unchecked Sendable {
                 errors: []
             )
         )
+        _ = try await writer.reconcileSegmentationJobs(algorithmVersion: "mcp-test-segmentation")
+        guard case .target(let segmentation) = try await writer.claimNextSegmentationJob() else {
+            throw FixtureError.missingJob
+        }
+        try await writer.commitSegmentation(
+            claim: segmentation.job.claimToken,
+            assetID: segmentation.asset.id,
+            sourceFingerprint: segmentation.asset.fingerprint,
+            algorithmVersion: "mcp-test-segmentation",
+            parametersJSON: "{}",
+            segments: [.init(startMS: 0, endMS: 20_000), .init(startMS: 20_000, endMS: 40_000)]
+        )
         let inputVersion = SegmentIndexer.inputVersion(for: configuration)
         try await writer.reconcileIndexJobs(
             embeddingModelID: configuration.embedding.derivationID,
@@ -71,7 +85,16 @@ final class MCPSearchFixture: @unchecked Sendable {
             throw FixtureError.missingJob
         }
         segmentID = target.segment.id
-        try await writer.commitIndexOutput(
+        assetID = target.asset.id
+        try await Self.commitEvidence(target: target, database: writer, configuration: configuration)
+    }
+
+    private static func commitEvidence(
+        target: SegmentIndexTarget,
+        database: MediaDatabase,
+        configuration: ModelConfiguration
+    ) async throws {
+        try await database.commitIndexOutput(
             claim: target.job.claimToken,
             segmentID: target.segment.id,
             output: SegmentIndexOutput(
@@ -111,8 +134,46 @@ final class MCPSearchFixture: @unchecked Sendable {
                 embeddingModelID: configuration.embedding.derivationID,
                 runtimeVersion: "test"
             ),
-            inputVersion: inputVersion
+            inputVersion: SegmentIndexer.inputVersion(for: configuration)
         )
+    }
+
+    func recommitEvidence() async throws {
+        try await writer.requeueSegmentIndexJob(segmentID: segmentID)
+        guard case .target(let target) = try await writer.claimNextIndexJob(),
+              target.segment.id == segmentID else { throw FixtureError.missingJob }
+        try await Self.commitEvidence(target: target, database: writer, configuration: configuration)
+    }
+
+    func addSamePathInAnotherRoot() async throws -> MediaAssetRecord {
+        let directory = root.appending(component: "another-library")
+        let library = try await writer.addLibraryRoot(path: directory.path, bookmark: Data([2]))
+        try await writer.applyScan(
+            rootID: library.id,
+            result: MediaScanResult(
+                assets: [ScannedMediaAsset(
+                    relativePath: "clip.mp4",
+                    standardizedPath: directory.appending(component: "clip.mp4").path,
+                    fileIdentifier: "other-clip-file-id",
+                    fileSize: 2_048,
+                    modificationDate: Date(timeIntervalSince1970: 1_700_000_001),
+                    durationMS: 60_000,
+                    videoTrackCount: 1,
+                    audioTrackCount: 1,
+                    isPlayable: true,
+                    fingerprint: "other-fingerprint",
+                    status: .ready,
+                    errorMessage: nil
+                )],
+                unstableFileCount: 0,
+                skippedFileCount: 0,
+                errors: []
+            )
+        )
+        guard let asset = try await writer.mediaAssets(rootID: library.id).first else {
+            throw FixtureError.missingJob
+        }
+        return asset
     }
 
     deinit {

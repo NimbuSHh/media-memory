@@ -36,7 +36,9 @@ fi
 /usr/bin/hdiutil verify "$artifact"
 checksum_line="$(/bin/cat "$artifact.sha256")"
 checksum="${checksum_line%% *}"
-/usr/bin/sed "s/REPLACE_WITH_RELEASE_SHA256/$checksum/" \
+/usr/bin/sed \
+    -e "s/REPLACE_WITH_RELEASE_VERSION/$version/" \
+    -e "s/REPLACE_WITH_RELEASE_SHA256/$checksum/" \
     "$repository_directory/Packaging/Homebrew/media-memory.rb" \
     > "$release_directory/media-memory.rb"
 

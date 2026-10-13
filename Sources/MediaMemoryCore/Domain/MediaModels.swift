@@ -80,7 +80,9 @@ public struct LibraryRootRecord: Identifiable, Equatable, Sendable {
 
 extension LibraryRootRecord {
     public var name: String {
-        URL(fileURLWithPath: path).lastPathComponent
+        // Display names must stay lexical: URL(fileURLWithPath:) can stat an
+        // offline SMB volume while SwiftUI is rendering on the main thread.
+        (path as NSString).lastPathComponent
     }
 }
 
@@ -151,7 +153,8 @@ public struct MediaAssetRecord: Identifiable, Equatable, Sendable {
     }
 
     public var filename: String {
-        URL(fileURLWithPath: standardizedPath).lastPathComponent
+        // Also used by processing events; never probe the source for a label.
+        (standardizedPath as NSString).lastPathComponent
     }
 
     /// 媒体是否有真实时间轴。图片的名义段时长对用户不可见：

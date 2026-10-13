@@ -6,8 +6,6 @@ public struct ModelTranscription: Decodable, Equatable, Sendable {
     public let duration: Double?
 }
 
-public typealias OMLXTranscription = ModelTranscription
-
 public struct TimedImageInput: Equatable, Sendable {
     public let timeMS: Int64
     public let url: URL
@@ -364,48 +362,4 @@ private struct ChatCompletionResponse: Decodable {
         let message: Message
     }
     let choices: [Choice]
-}
-
-/// V0 source-compatibility wrapper. Product code uses full capability URLs via
-/// `HTTPModelClient`; this type no longer implies that oMLX is required.
-public actor OMLXClient {
-    private let baseURL: URL
-    private let apiKey: String
-    private let client: HTTPModelClient
-
-    public init(baseURL: URL, apiKey: String, session: URLSession? = nil) {
-        self.baseURL = baseURL
-        self.apiKey = apiKey
-        client = HTTPModelClient(session: session)
-    }
-
-    public func transcribe(
-        audioURL: URL,
-        modelID: String,
-        language: String? = nil
-    ) async throws -> ModelTranscription {
-        try await client.transcribe(
-            endpointURL: baseURL.appending(path: "audio/transcriptions"),
-            apiKey: apiKey,
-            audioURL: audioURL,
-            modelID: modelID,
-            language: language
-        )
-    }
-
-    public func describeSegment(
-        kind: MediaKind,
-        images: [TimedImageInput],
-        evidenceText: String,
-        modelID: String
-    ) async throws -> SegmentDescription {
-        try await client.describeSegment(
-            endpointURL: baseURL.appending(path: "chat/completions"),
-            apiKey: apiKey,
-            kind: kind,
-            images: images,
-            evidenceText: evidenceText,
-            modelID: modelID
-        )
-    }
 }

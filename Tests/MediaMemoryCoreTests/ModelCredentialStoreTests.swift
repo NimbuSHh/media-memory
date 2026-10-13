@@ -99,6 +99,12 @@ final class ModelCredentialStoreTests: XCTestCase {
                 ModelCredentials(asr: "old-asr", description: "old-description")
             },
             keychainCleaner: {
+                let persisted = try ModelCredentialStore.loadStoredModelCredentials(
+                    fileURL: fileURL,
+                    for: .all
+                )
+                XCTAssertEqual(persisted.asr, "old-asr")
+                XCTAssertEqual(persisted.description, "old-description")
                 cleanupCount += 1
             }
         )
@@ -170,6 +176,94 @@ final class ModelCredentialStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
     }
 
+    func testFailedMigrationPublicationKeepsKeychainCredentials() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "media-memory-credentials-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = directory.appending(path: String(repeating: "x", count: 300))
+
+        XCTAssertThrowsError(try ModelCredentialStore.loadModelCredentials(
+            fileURL: fileURL,
+            for: [.asr],
+            keychainReader: { _ in ModelCredentials(asr: "old-asr") },
+            keychainCleaner: { XCTFail("failed publication must preserve the migration source") }
+        ))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
+    }
+
+    func testExclusiveCredentialPublicationNeverReplacesExistingFile() throws {
+        let fileURL = makeTemporaryFileURL()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        XCTAssertTrue(try ModelCredentialStore.createCredentialsFileIfAbsent(
+            ModelCredentials(asr: "first-key"), at: fileURL
+        ))
+        let firstBytes = try Data(contentsOf: fileURL)
+
+        XCTAssertFalse(try ModelCredentialStore.createCredentialsFileIfAbsent(
+            ModelCredentials(asr: "second-key"), at: fileURL
+        ))
+        XCTAssertEqual(try Data(contentsOf: fileURL), firstBytes)
+        let permissions = try FileManager.default.attributesOfItem(atPath: fileURL.path)[.posixPermissions]
+        XCTAssertEqual(permissions as? NSNumber, NSNumber(value: 0o600))
+    }
+
+    func testMigrationPreservesConcurrentWriterAndDoesNotCleanKeychain() throws {
+        let fileURL = makeTemporaryFileURL()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let loaded = try ModelCredentialStore.loadModelCredentials(
+            fileURL: fileURL,
+            for: [.asr],
+            keychainReader: { _ in
+                let saved = Data(#"{"schema":1,"credentials":{"asr":"newly-saved-key"}}"#.utf8)
+                try saved.write(to: fileURL, options: .atomic)
+                return ModelCredentials(asr: "old-keychain-key")
+            },
+            keychainCleaner: { XCTFail("another writer's file does not authorize keychain cleanup") }
+        )
+
+        XCTAssertEqual(loaded.asr, "newly-saved-key")
+    }
+
+    func testStoredCredentialReadLeavesMissingDirectoryAbsent() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "media-memory-credentials-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let loaded = try ModelCredentialStore.loadStoredModelCredentials(
+            fileURL: directory.appending(path: "model-credentials.json"),
+            for: [.embedding]
+        )
+
+        XCTAssertEqual(loaded, ModelCredentials())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    }
+
+    func testStoredCredentialReadProjectsRolesWithoutRewritingFile() throws {
+        let fileURL = makeTemporaryFileURL()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let bytes = Data(#"{"schema":1,"credentials":{"asr":"asr-key","embedding":"embed-key"}}"#.utf8)
+        try bytes.write(to: fileURL)
+        let loaded = try ModelCredentialStore.loadStoredModelCredentials(
+            fileURL: fileURL,
+            for: [.embedding]
+        )
+
+        XCTAssertEqual(loaded, ModelCredentials(embedding: "embed-key"))
+        XCTAssertEqual(try Data(contentsOf: fileURL), bytes)
+    }
+
+    func testStoredCredentialReadDoesNotHideCorruptFile() throws {
+        let fileURL = makeTemporaryFileURL()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let bytes = Data("invalid-json".utf8)
+        try bytes.write(to: fileURL)
+
+        XCTAssertThrowsError(try ModelCredentialStore.loadStoredModelCredentials(
+            fileURL: fileURL,
+            for: [.embedding]
+        ))
+        XCTAssertEqual(try Data(contentsOf: fileURL), bytes)
+    }
+
     func testKeychainCleanupFailureDoesNotBreakMigration() throws {
         let fileURL = makeTemporaryFileURL()
         defer { try? FileManager.default.removeItem(at: fileURL) }
@@ -206,6 +300,33 @@ final class ModelCredentialStoreTests: XCTestCase {
                 return XCTFail("unexpected error: \(error)")
             }
         }
+    }
+
+    func testSaveOnCorruptFileQuarantinesBytesAndRebuilds() throws {
+        let fileURL = makeTemporaryFileURL()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        try Data("not json".utf8).write(to: fileURL)
+
+        // 保存不得静默把未提交角色当作空值写回；损坏字节先挪到旁路文件，
+        // 再以本次提交重建，设置页的"重存重建"指引因此始终可行。
+        try ModelCredentialStore.saveModelCredentials(
+            ModelCredentials(asr: "new-asr"),
+            fileURL: fileURL,
+            for: [.asr]
+        )
+
+        let loaded = try ModelCredentialStore.loadModelCredentials(fileURL: fileURL, for: .all)
+        XCTAssertEqual(loaded.asr, "new-asr")
+        XCTAssertEqual(loaded.description, "")
+
+        let directory = fileURL.deletingLastPathComponent()
+        let quarantined = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            .filter { $0.hasPrefix(fileURL.lastPathComponent + ".corrupt-") }
+        XCTAssertEqual(quarantined.count, 1, "损坏字节必须保留在旁路文件")
+        let quarantinedData = try Data(
+            contentsOf: directory.appending(path: quarantined[0])
+        )
+        XCTAssertEqual(String(decoding: quarantinedData, as: UTF8.self), "not json")
     }
 
     private func makeTemporaryFileURL() -> URL {

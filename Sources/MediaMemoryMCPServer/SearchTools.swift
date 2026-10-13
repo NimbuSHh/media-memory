@@ -39,10 +39,14 @@ public struct MediaMemorySearchBackend: MCPServerBackend {
             ),
             MCPToolDefinition(
                 name: "get_video_detail",
-                description: "查看库内单个媒体的分段详情：每段的画面描述、台词与画面文字计数。path 为 search_media 返回的相对路径。",
+                description: "查看库内单个媒体的分段详情：每段的画面描述、台词与画面文字计数。优先传入 search_media 返回的 assetID；兼容无歧义的库内相对路径 path。",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
+                        "assetID": .object([
+                            "type": .string("string"),
+                            "description": .string("search_media 返回的媒体唯一标识，跨媒体库也不混淆")
+                        ]),
                         "path": .object([
                             "type": .string("string"),
                             "description": .string("媒体在库内的相对路径")
@@ -53,7 +57,10 @@ public struct MediaMemorySearchBackend: MCPServerBackend {
                             "description": .string("是否附带台词原文")
                         ])
                     ]),
-                    "required": .array([.string("path")])
+                    "anyOf": .array([
+                        .object(["required": .array([.string("assetID")])]),
+                        .object(["required": .array([.string("path")])])
+                    ])
                 ])
             ),
             MCPToolDefinition(
@@ -107,6 +114,7 @@ public struct MediaMemorySearchBackend: MCPServerBackend {
                 lines.append("  \(Self.kindLabel(evidence.kind)): \(Self.snippet(evidence.text))")
             }
             lines.append("  路径: \(result.asset.relativePath)")
+            lines.append("  assetID: \(result.asset.id)")
             structuredResults.append(Self.structuredResult(result))
         }
         return MCPToolOutcome(
@@ -134,6 +142,8 @@ public struct MediaMemorySearchBackend: MCPServerBackend {
 
     private static func structuredResult(_ result: SearchResult) -> JSONValue {
         var value: [String: JSONValue] = [
+            "assetID": .string(result.asset.id),
+            "rootID": .string(result.asset.rootID),
             "path": .string(result.asset.relativePath),
             "name": .string(result.asset.filename),
             "mediaKind": .string(result.asset.mediaKind.rawValue),
@@ -147,35 +157,64 @@ public struct MediaMemorySearchBackend: MCPServerBackend {
             "semanticScore": result.semanticScore.map(JSONValue.double) ?? .null,
             "bm25Score": result.bm25Score.map(JSONValue.double) ?? .null,
             "matchedSegmentCount": .int(Int64(result.matchedSegmentCount)),
-            "evidence": .array(result.evidence.map(Self.structuredEvidence))
+            "evidence": .array(
+                result.evidence.map { Self.structuredEvidence($0, hasTimeline: result.asset.hasTimeline) }
+            )
         ]
+        // 图片没有时间轴：段/回放/证据里的毫秒值都是名义占位，绝不能
+        // 作为时间信息暴露给 agent（MediaModels 不变量）。
         if !result.asset.hasTimeline {
             value.removeValue(forKey: "startMS")
             value.removeValue(forKey: "endMS")
+            value.removeValue(forKey: "playbackStartMS")
+            value.removeValue(forKey: "playbackEndMS")
         }
         return .object(value)
     }
 
-    private static func structuredEvidence(_ evidence: SearchEvidence) -> JSONValue {
-        .object([
+    private static func structuredEvidence(
+        _ evidence: SearchEvidence,
+        hasTimeline: Bool
+    ) -> JSONValue {
+        var value: [String: JSONValue] = [
             "kind": .string(evidence.kind.rawValue),
-            "text": .string(Self.snippet(evidence.text)),
-            "startMS": .int(evidence.startMS),
-            "endMS": .int(evidence.endMS)
-        ])
+            "text": .string(Self.snippet(evidence.text))
+        ]
+        if hasTimeline {
+            value["startMS"] = .int(evidence.startMS)
+            value["endMS"] = .int(evidence.endMS)
+        }
+        return .object(value)
     }
 
     // MARK: - get_video_detail
 
     private func videoDetail(_ arguments: JSONValue) async throws -> MCPToolOutcome {
-        guard let path = arguments["path"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !path.isEmpty else {
-            throw MCPServerError.invalidParams("path 必须是非空字符串")
+        let assetID = arguments["assetID"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = arguments["path"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if arguments["assetID"] != nil, assetID?.isEmpty != false {
+            throw MCPServerError.invalidParams("assetID 必须是非空字符串")
+        }
+        guard assetID != nil || path?.isEmpty == false else {
+            throw MCPServerError.invalidParams("必须提供非空 assetID 或 path")
         }
         let includeTranscripts = (arguments["includeTranscripts"]?.boolValue ?? false)
-        guard let asset = try await resolveAsset(path: path) else {
+        let asset: MediaAssetRecord?
+        if let assetID {
+            asset = try await database.asset(id: assetID)
+        } else {
+            let candidates = try await resolveAssets(path: path ?? "")
+            guard candidates.count <= 1 else {
+                return MCPToolOutcome(
+                    text: "「\(path ?? "")」对应多个媒体，请使用 search_media 返回的 assetID 指定媒体。",
+                    isError: true
+                )
+            }
+            asset = candidates.first
+        }
+        guard let asset else {
             return MCPToolOutcome(
-                text: "库内没有找到「\(path)」。请使用 search_media 返回的相对路径。",
+                text: "库内没有找到「\(assetID ?? path ?? "")」。请使用 search_media 返回的 assetID 或相对路径。",
                 isError: true
             )
         }
@@ -209,9 +248,12 @@ public struct MediaMemorySearchBackend: MCPServerBackend {
                 line += " · 字幕×\(ocrCount)"
             }
             lines.append(line)
-            if let description = descriptions[segment.segment.id]?.description {
-                lines.append("      \(Self.snippet(description.summary, maxLength: 200))")
-                for extra in description.visibleDetails.prefix(2) {
+            if let cached = descriptions[segment.segment.id] {
+                if !cached.isEvidenceCurrent {
+                    lines.append("      证据已更新，以下描述待重新生成")
+                }
+                lines.append("      \(Self.snippet(cached.description.summary, maxLength: 200))")
+                for extra in cached.description.visibleDetails.prefix(2) {
                     lines.append("      \(Self.snippet(extra, maxLength: 160))")
                 }
             }
@@ -220,12 +262,22 @@ public struct MediaMemorySearchBackend: MCPServerBackend {
                     lines.append("      台词: \(Self.snippet(transcript.text))")
                 }
             }
-            structuredSegments.append(Self.structuredSegment(segment, descriptions: descriptions, detail: detail))
+            structuredSegments.append(
+                Self.structuredSegment(
+                    segment,
+                    descriptions: descriptions,
+                    detail: detail,
+                    hasTimeline: asset.hasTimeline,
+                    includeTranscripts: includeTranscripts
+                )
+            )
         }
 
         return MCPToolOutcome(
             text: lines.joined(separator: "\n"),
             structuredContent: .object([
+                "assetID": .string(asset.id),
+                "rootID": .string(asset.rootID),
                 "path": .string(asset.relativePath),
                 "name": .string(asset.filename),
                 "mediaKind": .string(asset.mediaKind.rawValue),
@@ -238,14 +290,13 @@ public struct MediaMemorySearchBackend: MCPServerBackend {
         )
     }
 
-    private func resolveAsset(path: String) async throws -> MediaAssetRecord? {
-        if let exact = try await database.asset(relativePath: path) {
-            return exact
-        }
-        // 兼容不带目录前缀的文件名引用。
-        let all = try await database.mediaAssets()
+    private func resolveAssets(path: String) async throws -> [MediaAssetRecord] {
+        let all = try await database.mediaAssets().filter { $0.status == .ready }
+        let exact = all.filter { $0.relativePath == path }
+        if !exact.isEmpty { return exact }
+        // 兼容不带目录前缀的文件名引用，但不猜测多个匹配中的某一个。
         let query = path.lowercased()
-        return all.first { asset in
+        return all.filter { asset in
             let relative = asset.relativePath.lowercased()
             return relative == query || relative.hasSuffix("/" + query)
         }
@@ -254,31 +305,42 @@ public struct MediaMemorySearchBackend: MCPServerBackend {
     private static func structuredSegment(
         _ segment: AssetSegmentInfo,
         descriptions: [String: CachedSegmentDescription],
-        detail: AssetLibraryDetail
+        detail: AssetLibraryDetail,
+        hasTimeline: Bool,
+        includeTranscripts: Bool
     ) -> JSONValue {
         var value: [String: JSONValue] = [
             "segmentID": .string(segment.segment.id),
             "ordinal": .int(Int64(segment.segment.ordinal)),
             "isIndexed": .bool(segment.isIndexed)
         ]
-        if segment.segment.endMS > segment.segment.startMS {
+        // 与文本行同口径：只有视频带真实时间轴；图片段的毫秒值是名义
+        // 占位，不进结构化输出。
+        if hasTimeline, segment.segment.endMS > segment.segment.startMS {
             value["startMS"] = .int(segment.segment.startMS)
             value["endMS"] = .int(segment.segment.endMS)
         }
-        if let description = descriptions[segment.segment.id]?.description {
+        if let cached = descriptions[segment.segment.id] {
             value["description"] = .object([
-                "summary": .string(description.summary),
-                "visibleDetails": .array(description.visibleDetails.map { .string($0) })
+                "summary": .string(cached.description.summary),
+                "visibleDetails": .array(cached.description.visibleDetails.map { .string($0) }),
+                "isEvidenceCurrent": .bool(cached.isEvidenceCurrent),
+                "modelID": .string(cached.modelID),
+                "promptVersion": .string(cached.promptVersion),
+                "createdAt": .string(cached.createdAt.formatted(.iso8601))
             ])
         }
-        let transcripts = detail.transcriptsBySegment[segment.segment.id] ?? []
-        value["transcripts"] = .array(transcripts.map {
-            .object([
-                "text": .string($0.text),
-                "startMS": .int($0.startMS),
-                "endMS": .int($0.endMS)
-            ])
-        })
+        if includeTranscripts {
+            let transcripts = detail.transcriptsBySegment[segment.segment.id] ?? []
+            value["transcripts"] = .array(transcripts.map { transcript in
+                var item: [String: JSONValue] = ["text": .string(transcript.text)]
+                if hasTimeline {
+                    item["startMS"] = .int(transcript.startMS)
+                    item["endMS"] = .int(transcript.endMS)
+                }
+                return .object(item)
+            })
+        }
         value["ocrCount"] = .int(Int64(detail.ocrBySegment[segment.segment.id]?.count ?? 0))
         return .object(value)
     }

@@ -29,7 +29,7 @@ Media Memory 是本地优先应用：它不包含统计、遥测、崩溃上报�
 
 - `media-memory.sqlite`：媒体绝对路径、只读授权书签、片段时间、ASR/OCR、向量、描述和任务状态；
 - `models.json`：接口类型、请求 URL、模型名称、鉴权模式和本地 Worker 路径，不含 API key；
-- `model-credentials.json`：只为明确启用 Bearer 的能力保存 API key，权限 0600（仅当前用户可读写）。旧版本把 key 存在 macOS 钥匙串（服务 `MediaMemory.ModelService`，可能残留更旧的 `MediaMemory.oMLX` 项）；新版首次读取时自动迁移到本文件并删除旧条目，迁移完成后不再访问钥匙串；
+- `model-credentials.json`：只为明确启用 Bearer 的能力保存 API key，权限 0600（仅当前用户可读写）。旧版本把 key 存在 macOS 钥匙串（服务 `MediaMemory.ModelService`，可能残留更旧的 `MediaMemory.oMLX` 项）；App 首次需要凭据且文件缺失时执行迁移，成功写入并回读验证后才删除旧条目。MCP 只读取现有凭据文件，不执行钥匙串迁移；
 - `Work/Frames/`：搜索结果与详情页使用的持久代表帧；
 - `Work/SourceCache/`：当前正在处理的一个源视频完整校验副本，正常完成、移除媒体或下次启动清理；
 - `Work/Runs/`、`Work/Prefetch/`、`Work/DescriptionRuns/`：处理中间音频和候选帧，正常完成后删除，异常中断后在下次启动清理；

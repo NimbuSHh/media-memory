@@ -925,6 +925,17 @@ struct ContentView: View {
                                     .allowsHitTesting(false)
                                 }
                             }
+                    } else if model.isPlayerLoading {
+                        // 播放器尚未创建完成（远程源打开可达 30 秒）：
+                        // 这段时间 player 还是 nil，不能误报"无法播放"。
+                        Rectangle()
+                            .fill(.black)
+                            .aspectRatio(16 / 9, contentMode: .fit)
+                            .overlay {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(.white)
+                            }
                     } else {
                         ContentUnavailableView(
                             "无法播放",
@@ -1436,7 +1447,8 @@ struct ContentView: View {
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = false
         panel.resolvesAliases = false
-        panel.directoryURL = URL(fileURLWithPath: root.path).deletingLastPathComponent()
+        panel.directoryURL = URL(fileURLWithPath: root.path, isDirectory: root.kind == .directory)
+            .deletingLastPathComponent()
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             Task { @MainActor in model.reauthorizeRoot(root, using: url) }

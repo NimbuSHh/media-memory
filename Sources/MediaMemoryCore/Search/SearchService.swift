@@ -75,7 +75,8 @@ public actor SearchService {
             let results = try await assembleResults(
                 literal: snapshot.matches,
                 semanticBySegment: semanticBySegment,
-                limit: limit
+                limit: limit,
+                snapshotContexts: snapshot.contexts
             )
             let after = try await database.dataVersion()
             if before == after { return results }
@@ -104,9 +105,11 @@ public actor SearchService {
         var results: [SearchResult] = []
         results.reserveCapacity(candidateIDs.count)
         for segmentID in candidateIDs {
+            // 快照 contexts 覆盖全部字面命中（同一读事务取出）；只有
+            // 纯语义候选才逐个补查，避免每个候选一次库往返。
             let context: SegmentSearchContext?
-            if let snapshotContexts {
-                context = snapshotContexts[segmentID]
+            if let cached = snapshotContexts?[segmentID] {
+                context = cached
             } else {
                 context = try await database.searchContext(segmentID: segmentID)
             }

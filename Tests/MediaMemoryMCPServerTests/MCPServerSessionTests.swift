@@ -176,6 +176,8 @@ final class MCPServerSessionTests: XCTestCase {
         let results = try XCTUnwrap(structured["results"] as? [[String: Any]])
         let first = try XCTUnwrap(results.first)
         XCTAssertEqual(first["path"] as? String, "clip.mp4")
+        XCTAssertEqual(first["assetID"] as? String, fixture.assetID)
+        XCTAssertNotNil(first["rootID"] as? String)
         XCTAssertEqual(first["matchedSegmentCount"] as? Int, 1)
         let evidence = try XCTUnwrap(first["evidence"] as? [[String: Any]])
         XCTAssertEqual(evidence.count, 2)
@@ -267,7 +269,7 @@ final class MCPServerSessionTests: XCTestCase {
         let result = try XCTUnwrap(response?["result"] as? [String: Any])
         let structured = try XCTUnwrap(result["structuredContent"] as? [String: Any])
         XCTAssertEqual(structured["assetCount"] as? Int, 1)
-        // 40 秒视频按 V1 兼容口径产生两个回退段；fixture 只提交了其中一个。
+        // 40 秒视频已提交两个语义片段；fixture 只索引了其中一个。
         XCTAssertEqual(structured["segmentCount"] as? Int, 2)
         XCTAssertEqual(structured["embeddingCount"] as? Int, 1)
 

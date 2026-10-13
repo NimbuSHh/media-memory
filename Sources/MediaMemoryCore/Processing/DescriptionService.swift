@@ -4,7 +4,6 @@ import Foundation
 public enum DescriptionServiceError: Error, LocalizedError, Sendable {
     case missingSegment
     case missingFrames
-    case frameOutsideWorkDirectory
 
     public var errorDescription: String? {
         switch self {
@@ -12,8 +11,6 @@ public enum DescriptionServiceError: Error, LocalizedError, Sendable {
             "片段已经不存在。"
         case .missingFrames:
             "片段代表帧缺失，请重试该建库任务。"
-        case .frameOutsideWorkDirectory:
-            "数据库中的代表帧路径越过了应用工作目录。"
         }
     }
 }
@@ -159,7 +156,7 @@ public actor DescriptionService {
         if let expectedRevision, before != expectedRevision {
             throw MediaDatabaseDerivationError.descriptionInputChanged
         }
-        guard let context = try await database.searchContext(segmentID: segmentID) else {
+        guard let context = try await database.descriptionContext(segmentID: segmentID) else {
             throw DescriptionServiceError.missingSegment
         }
         let frames = try await database.segmentFrames(segmentID: segmentID)

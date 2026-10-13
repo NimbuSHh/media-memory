@@ -21,13 +21,10 @@ public struct SegmentationEvent: Equatable, Sendable {
 }
 
 public enum ContentSegmenterError: Error, LocalizedError, Sendable {
-    case sourceChanged
     case noSegments
 
     public var errorDescription: String? {
         switch self {
-        case .sourceChanged:
-            "源视频在分片分析期间发生变化。"
         case .noSegments:
             "没有生成可用的语义片段。"
         }

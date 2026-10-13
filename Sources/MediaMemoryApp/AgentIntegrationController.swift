@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MediaMemoryCore
 
 /// 「Agent 接入」面板的状态与动作：定位 MCP 服务器二进制，探测各 agent
 /// 客户端的安装与注册状态，执行接入/移除。全部是本机配置文件与子进程
@@ -71,15 +72,11 @@ final class AgentIntegrationController: ObservableObject {
 
     var manualSnippet: String {
         let path = serverBinaryURL?.path ?? "/path/to/media-memory-mcp"
-        return """
-        {
-          "mcpServers": {
-            "media-memory": {
-              "command": "\(path)"
-            }
-          }
+        let object = ["mcpServers": [Self.serverName: ["command": path]]]
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]) else {
+            return ""
         }
-        """
+        return String(decoding: data, as: UTF8.self)
     }
 
     func copyToClipboard(_ value: String) {
@@ -175,9 +172,13 @@ final class AgentIntegrationController: ObservableObject {
             )
         case .zcode:
             try mutateJSONObject(zcodeUserConfigURL) { root in
-                var servers = nestedMCPServers(in: root)
+                // 只替换 mcp.servers 里的一个条目；mcp 对象上的兄弟键
+                // （若存在）与文件里的其他顶层键都原样保留。
+                var mcp = root["mcp"] as? [String: Any] ?? [:]
+                var servers = mcp["servers"] as? [String: Any] ?? [:]
                 servers[serverName] = ["command": serverBinaryPath, "enabled": true]
-                root["mcp"] = ["servers": servers]
+                mcp["servers"] = servers
+                root["mcp"] = mcp
             }
         case .opencode:
             try mutateJSONObject(opencodeConfigURL) { root in
@@ -190,12 +191,7 @@ final class AgentIntegrationController: ObservableObject {
                 root["mcp"] = servers
             }
         case .codex:
-            try writeCodexSection(
-                """
-                [mcp_servers.\(serverName)]
-                command = "\(serverBinaryPath)"
-                """
-            )
+            try writeCodexCommand(serverBinaryPath)
         }
     }
 
@@ -208,9 +204,11 @@ final class AgentIntegrationController: ObservableObject {
             try runProcess(claude, ["mcp", "remove", "-s", "user", serverName])
         case .zcode:
             try mutateJSONObject(zcodeUserConfigURL) { root in
-                var servers = nestedMCPServers(in: root)
+                var mcp = root["mcp"] as? [String: Any] ?? [:]
+                var servers = mcp["servers"] as? [String: Any] ?? [:]
                 servers.removeValue(forKey: serverName)
-                root["mcp"] = ["servers": servers]
+                mcp["servers"] = servers
+                root["mcp"] = mcp
             }
         case .opencode:
             try mutateJSONObject(opencodeConfigURL) { root in
@@ -219,7 +217,7 @@ final class AgentIntegrationController: ObservableObject {
                 root["mcp"] = servers
             }
         case .codex:
-            try writeCodexSection(nil)
+            try writeCodexCommand(nil)
         }
     }
 
@@ -294,52 +292,30 @@ final class AgentIntegrationController: ObservableObject {
         guard let text = try? String(contentsOf: codexConfigURL, encoding: .utf8) else {
             return false
         }
-        return text.components(separatedBy: "\n").contains {
-            $0.trimmingCharacters(in: .whitespaces) == "[mcp_servers.\(serverName)]"
-        }
+        return (try? AgentIntegrationConfiguration.containsCodexServer(in: text, name: serverName)) ?? false
     }
 
-    /// 只增删自己的 `[mcp_servers.media-memory]` 段，文件其余内容按行
-    /// 原样保留；`section` 为 nil 表示移除。
-    nonisolated private static func writeCodexSection(_ section: String?) throws {
+    /// 纯解析器定位自己的表及子表，保留其余原文；读取或解析失败不覆盖原配置。
+    nonisolated private static func writeCodexCommand(_ command: String?) throws {
         let directory = codexConfigDirectory
+        let existing = FileManager.default.fileExists(atPath: codexConfigURL.path)
+            ? try String(contentsOf: codexConfigURL, encoding: .utf8) : ""
+        let output = try AgentIntegrationConfiguration.updatingCodexServer(
+            in: existing,
+            name: serverName,
+            command: command
+        )
         if !FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
-        let existing = (try? String(contentsOf: codexConfigURL, encoding: .utf8)) ?? ""
-        var kept: [String] = []
-        var inManagedSection = false
-        for line in existing.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed == "[mcp_servers.\(serverName)]" {
-                inManagedSection = true
-                continue
-            }
-            if inManagedSection {
-                if trimmed.hasPrefix("[") {
-                    inManagedSection = false
-                    kept.append(line)
-                }
-            } else {
-                kept.append(line)
-            }
-        }
-        var output = kept.joined(separator: "\n")
-        if let section {
-            if !output.isEmpty, !output.hasSuffix("\n") {
-                output += "\n"
-            }
-            output += section + "\n"
         }
         try Data(output.utf8).write(to: codexConfigURL, options: .atomic)
     }
 
     nonisolated private static func registeredInZCode() -> Bool {
-        guard let root = readJSONObject(zcodeUserConfigURL),
-              let servers = nestedMCPServers(in: root) as? [String: Any] else {
+        guard let root = readJSONObject(zcodeUserConfigURL) else {
             return false
         }
-        return servers[serverName] != nil
+        return nestedMCPServers(in: root)[serverName] != nil
     }
 
     nonisolated private static func registeredInOpenCode() -> Bool {
@@ -367,12 +343,22 @@ final class AgentIntegrationController: ObservableObject {
     }
 
     /// 读-改-写单个 JSON 配置文件：只动 media-memory 条目，其余内容原样
-    /// 保留。文件不存在时创建目录与文件。
+    /// 保留。文件不存在时创建目录与文件；文件存在但解析失败（JSONC 注释、
+    /// 尾逗号、BOM、顶层非对象）时抛错拒绝写入——从空字典重建会覆盖掉
+    /// 用户的全部配置。
     nonisolated private static func mutateJSONObject(
         _ url: URL,
         _ mutation: (inout [String: Any]) throws -> Void
     ) throws {
-        var root = readJSONObject(url) ?? [:]
+        var root: [String: Any]
+        if FileManager.default.fileExists(atPath: url.path) {
+            guard let existing = readJSONObject(url) else {
+                throw IntegrationError.configUnparseable(url.path)
+            }
+            root = existing
+        } else {
+            root = [:]
+        }
         try mutation(&root)
         let directory = url.deletingLastPathComponent()
         if !FileManager.default.fileExists(atPath: directory.path) {
@@ -422,6 +408,7 @@ final class AgentIntegrationController: ObservableObject {
 enum IntegrationError: LocalizedError {
     case clientMissing(String)
     case processFailed(String, String)
+    case configUnparseable(String)
 
     var errorDescription: String? {
         switch self {
@@ -429,6 +416,8 @@ enum IntegrationError: LocalizedError {
             "未找到 \(name) 命令行工具。"
         case .processFailed(let name, let detail):
             "\(name) 执行失败：\(detail)"
+        case .configUnparseable(let path):
+            "配置文件无法解析为 JSON 对象：\(path)。为避免覆盖用户配置已中止写入；JSON 不支持注释或尾逗号，请先手工修复该文件，或改用下方手动接入片段。"
         }
     }
 }

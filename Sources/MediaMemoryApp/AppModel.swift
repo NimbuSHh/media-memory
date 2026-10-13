@@ -136,7 +136,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var selectedResult: SearchResult?
     @Published private(set) var assetDetail: AssetLibraryDetail?
     @Published private(set) var segmentDescriptions: [String: DisplayedSegmentDescription] = [:]
-    @Published private(set) var staleDescriptionCount = 0
+    @Published private(set) var staleDescriptionAssetCount = 0
     @Published private(set) var searchResults: [SearchResult] = []
     @Published private(set) var indexingProgress = IndexingProgress(
         total: 0, pending: 0, running: 0, succeeded: 0, failed: 0
@@ -221,6 +221,8 @@ final class AppModel: ObservableObject {
     private var maintenanceTask: Task<Void, Never>?
     private var libraryTask: Task<Void, Never>?
     private var settingsKeyLoadTask: Task<Void, Never>?
+    /// 设置页密钥加载的代次：旧加载任务的收尾只清理自己代次的状态。
+    private var settingsKeyLoadGeneration = 0
     private var settingsSaveTask: Task<Void, Never>?
     private var modelTestTasks: [ModelRole: Task<Void, Never>] = [:]
     private var testAllModelsTask: Task<Void, Never>?
@@ -443,6 +445,10 @@ final class AppModel: ObservableObject {
             await model.pauseIndexingAndWait()
             try await sourceCache.removeAll()
             try await database.removeLibraryRoot(id: root.id)
+            await model.sourceCircuitBoard.removeRoot(root.id)
+            await model.refreshSourceCircuitFlag()
+            model.clearBackgroundWarning(id: "source.\(root.id)")
+            model.clearBackgroundWarning(id: "library.\(root.id)")
             let cleanupWarning: String?
             do {
                 try await Self.runCleanup(database: database, workRoot: workRoot)
@@ -603,7 +609,7 @@ final class AppModel: ObservableObject {
             let circuitGeneration = await model.sourceCircuitBoard
                 .openCircuit(rootID: root.id)?.generation
             let selected = url.standardizedFileURL
-            let expected = URL(fileURLWithPath: root.path).standardizedFileURL
+            let expected = URL(fileURLWithPath: root.path, isDirectory: root.kind == .directory).standardizedFileURL
             guard selected.path == expected.path else {
                 throw AppLifecycleError.reauthorizationTargetMismatch(expected: expected.path)
             }
@@ -895,10 +901,16 @@ final class AppModel: ObservableObject {
               settingsDraft.endpoint(for: role).apiKey.isEmpty else { return }
         isSettingsLoading = true
         settingsKeyLoadTask?.cancel()
+        settingsKeyLoadGeneration += 1
+        let generation = settingsKeyLoadGeneration
         settingsKeyLoadTask = Task { [weak self] in
             defer {
-                self?.isSettingsLoading = false
-                self?.settingsKeyLoadTask = nil
+                // 只有当前代次才允许收尾：被新加载取代的旧任务若也来清
+                // 状态，会把新任务的 loading 标志与任务引用一并抹掉。
+                if let self, self.settingsKeyLoadGeneration == generation {
+                    self.isSettingsLoading = false
+                    self.settingsKeyLoadTask = nil
+                }
             }
             do {
                 let credentials = try await ModelCredentialStore.loadModelCredentialsAsync(for: [role])
@@ -1683,7 +1695,7 @@ final class AppModel: ObservableObject {
         indexingProgress = snapshot.indexingProgress
         segmentationProgress = segmentationSnapshot
         describeProgress = snapshot.describeProgress
-        staleDescriptionCount = snapshot.staleDescriptionCount
+        staleDescriptionAssetCount = snapshot.staleDescriptionAssetCount
         applyProcessingSummaries(snapshot.processingSummaries)
     }
 
@@ -1692,7 +1704,9 @@ final class AppModel: ObservableObject {
         guard let database = readDatabase else { return }
         processingRefreshGeneration += 1
         let generation = processingRefreshGeneration
-        let summaries = (try? await database.processingSnapshot()) ?? [:]
+        // 查询失败时保留上一次的汇总并等下一轮刷新：清空会让漏斗与
+        // 分色桶瞬时归零再跳回，面板闪跳比滞后一拍更糟。
+        guard let summaries = try? await database.processingSnapshot() else { return }
         guard generation == processingRefreshGeneration, !Task.isCancelled else { return }
         applyProcessingSummaries(summaries)
     }
@@ -1831,7 +1845,7 @@ final class AppModel: ObservableObject {
                             isAuthoritative = result.isAuthoritativeComplete
                         case .refresh:
                             // 轻量刷新：枚举 + 元数据分类，只探测新增或变化的文件。
-                            let enumeration = try scanner.enumerateRoot(rootURL: access.url)
+                            let enumeration = try await scanner.enumerateRoot(rootURL: access.url)
                             let plan = try await database.planScanRefresh(
                                 rootID: root.id,
                                 candidates: enumeration.candidates
@@ -2481,7 +2495,7 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 do {
                     _ = try await self.authorizeLibrary(for: asset)
-                    let url = URL(fileURLWithPath: asset.standardizedPath)
+                    let url = URL(fileURLWithPath: asset.standardizedPath, isDirectory: false)
                     let image = try await Self.prepareImagePreview(url: url)
                     try Task.checkCancellation()
                     guard self.playerGeneration == generation,
@@ -2528,7 +2542,7 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             do {
                 _ = try await self.authorizeLibrary(for: asset)
-                let url = URL(fileURLWithPath: asset.standardizedPath)
+                let url = URL(fileURLWithPath: asset.standardizedPath, isDirectory: false)
                 let newPlayer = try await Self.preparePlayer(url: url)
                 try Task.checkCancellation()
                 guard self.playerGeneration == generation,

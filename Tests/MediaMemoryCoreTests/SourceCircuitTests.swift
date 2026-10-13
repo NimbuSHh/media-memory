@@ -75,6 +75,27 @@ final class SourceCircuitTests: XCTestCase {
 
     // MARK: LocalSourceCache 归一化
 
+    func testRemovingLibraryClearsOnlyItsCircuitAndRecoveryHistory() async {
+        let board = SourceCircuitBoard()
+        _ = await board.beginOpen(rootID: "removed", reason: "offline")
+        await board.clearAll()
+        _ = await board.beginOpen(rootID: "removed", reason: "offline again")
+        _ = await board.beginOpen(rootID: "kept", reason: "other source")
+
+        await board.removeRoot("removed")
+        let remaining = await board.blockedRootIDs()
+        XCTAssertEqual(remaining, ["kept"], "删除一个库不得解除其他库的断路")
+        await board.removeRoot("kept")
+        let blocked = await board.hasOpenCircuit
+        XCTAssertFalse(blocked, "已删除的库不得继续阻塞全局处理")
+
+        let reopened = await board.beginOpen(rootID: "removed", reason: "new source")
+        XCTAssertEqual(reopened, .park, "删除应清除旧库累计的无进展恢复次数")
+        _ = await board.clear(rootID: "removed", ifGeneration: 1)
+        let secondAttempt = await board.beginOpen(rootID: "removed", reason: "still offline")
+        XCTAssertEqual(secondAttempt, .park)
+    }
+
     func testAuthorizationFailureIsNormalizedToSourceUnavailable() async throws {
         let temporary = try SourceCircuitTemporaryDirectory()
         let source = temporary.url.appending(path: "a.bin")

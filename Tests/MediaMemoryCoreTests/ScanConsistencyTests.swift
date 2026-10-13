@@ -133,6 +133,7 @@ final class ScanConsistencyTests: XCTestCase {
             result: completeResult(assets: [asset]),
             scannedAt: completeScanAt
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
@@ -238,6 +239,7 @@ final class ScanConsistencyTests: XCTestCase {
             rootID: root.id,
             result: completeResult(assets: [asset])
         )
+        try await database.seedLegacySegmentsForTesting()
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
