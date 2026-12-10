@@ -325,7 +325,10 @@ public struct MediaMemorySearchBackend: MCPServerBackend {
                 "summary": .string(cached.description.summary),
                 "visibleDetails": .array(cached.description.visibleDetails.map { .string($0) }),
                 "isEvidenceCurrent": .bool(cached.isEvidenceCurrent),
+                // Keep the existing derivation identity for clients comparing cached runs.
                 "modelID": .string(cached.modelID),
+                "requestedModelID": cached.generationModel.map { .string($0.requestedID) } ?? .null,
+                "reportedModelID": cached.generationModel?.reportedID.map { .string($0) } ?? .null,
                 "promptVersion": .string(cached.promptVersion),
                 "createdAt": .string(cached.createdAt.formatted(.iso8601))
             ])

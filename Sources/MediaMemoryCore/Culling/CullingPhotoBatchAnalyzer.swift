@@ -72,8 +72,8 @@ extension CullingAutoAnalyzer {
         guard !evidence.isEmpty else { return results }
         try Task.checkCancellation()
         let request = try makeBatchRequest(endpoint: endpoint, apiKey: apiKey, evidence: evidence, purpose: purpose)
-        let content = try await completionText(request: request, session: session)
-        let parsed = try parsePhotoBatch(content, evidence: evidence, modelID: endpoint.modelID)
+        let completion = try await completion(request: request, requestedModelID: endpoint.modelID, session: session)
+        let parsed = try parsePhotoBatch(completion.text, evidence: evidence, modelID: completion.model.displayName)
         for result in parsed {
             try Task.checkCancellation()
             guard let input = inputs.first(where: { $0.asset.id == result.assetID }) else { continue }
@@ -115,16 +115,8 @@ extension CullingAutoAnalyzer {
             content.append(["type": "text", "text": "照片编号 \(index)。整体预览，不能确认原尺寸技术细节。"])
             content.append(["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(photo.jpeg.base64EncodedString())"]])
         }
-        let payload: [String: Any] = ["model": endpoint.modelID,
-            "messages": [["role": "system", "content": photoBatchRubric], ["role": "user", "content": content]],
-            "temperature": 0, "max_tokens": evidence.count * 320 + 80, "stream": false,
-            "chat_template_kwargs": ["enable_thinking": false]]
-        var request = URLRequest(url: endpoint.url)
-        request.httpMethod = "POST"; request.timeoutInterval = 180; request.httpShouldHandleCookies = false
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if endpoint.requiresBearer { request.setValue("Bearer \(apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization") }
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        return request
+        return try endpoint.chatRequest(apiKey: apiKey, systemPrompt: photoBatchRubric,
+                                        content: content, tokenLimit: evidence.count * 320 + 80)
     }
 
     private struct BatchRowID: Decodable { let i: Int }

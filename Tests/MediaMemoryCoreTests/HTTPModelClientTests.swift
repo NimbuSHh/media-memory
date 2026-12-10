@@ -75,6 +75,8 @@ final class HTTPModelClientTests: XCTestCase {
             modelID: "vision"
         )
         XCTAssertEqual(description.summary, "blue test image")
+        XCTAssertEqual(description.generationModel?.requestedID, "vision")
+        XCTAssertEqual(description.generationModel?.reportedID, "vision-backend-v2")
     }
 
     /// oMLX 的 MTP 与 grammar 约束互斥：描述请求禁止携带 response_format，
@@ -161,7 +163,7 @@ final class ModelURLProtocol: URLProtocol, @unchecked Sendable {
         case "/chat":
             status = 200
             Self.lastChatPayload = Self.decodeBody(request) ?? [:]
-            body = #"{"choices":[{"message":{"content":"```json\n{\"summary\":\"blue test image\",\"visible_details\":[\"blue\"],\"uncertainty\":[]}\n```"}}]}"#
+            body = #"{"model":"vision-backend-v2","choices":[{"message":{"content":"```json\n{\"summary\":\"blue test image\",\"visible_details\":[\"blue\"],\"uncertainty\":[]}\n```"}}]}"#
         default:
             status = 401
             body = #"{"error":"invalid key"}"#
@@ -179,7 +181,7 @@ final class ModelURLProtocol: URLProtocol, @unchecked Sendable {
 
     override func stopLoading() {}
 
-    private static func decodeBody(_ request: URLRequest) -> [String: Any]? {
+    static func decodeBody(_ request: URLRequest) -> [String: Any]? {
         var data = request.httpBody
         if data == nil, let stream = request.httpBodyStream {
             stream.open()

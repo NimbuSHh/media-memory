@@ -68,6 +68,16 @@ public struct ModelEndpoint: Codable, Equatable, Sendable {
         return "\(modelID)@\(suffix)"
     }
 
+    /// Historical runs stored either a bare model name or name@<8-byte digest>.
+    static func modelName(fromStoredID value: String) -> String? {
+        guard !value.isEmpty else { return nil }
+        guard let separator = value.lastIndex(of: "@"), separator != value.startIndex else { return value }
+        let suffix = value[value.index(after: separator)...].utf8
+        guard suffix.count == 16,
+              suffix.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return value }
+        return String(value[..<separator])
+    }
+
     private enum CodingKeys: String, CodingKey {
         case transport
         case endpointURL

@@ -44,7 +44,7 @@ public enum ModelServiceError: Error, LocalizedError, Sendable {
 /// interchangeable when they implement the same request/response contract.
 public actor HTTPModelClient {
     private let session: URLSession
-    private var descriptionOptions: [DescriptionEndpoint: DescriptionOptions] = [:]
+    private var descriptionOptions: [DescriptionEndpoint: ChatGenerationOptions] = [:]
 
     public init(session: URLSession? = nil) {
         if let session {
@@ -248,16 +248,8 @@ public actor HTTPModelClient {
                 将示例文字替换为本次观察，只用一个对象，尽量简短。
                 """
             }
-            var payload: [String: Any] = [
-                "model": modelID,
-                "messages": [
-                    ["role": "system", "content": instructions],
-                    ["role": "user", "content": content]
-                ],
-                (rejected.contains(.legacyTokenLimit) ? "max_completion_tokens" : "max_tokens"): repairing ? 1600 : 800
-            ]
-            if !rejected.contains(.temperature) { payload["temperature"] = 0 }
-            if !rejected.contains(.template) { payload["chat_template_kwargs"] = ["enable_thinking": false] }
+            var payload = rejected.payload(modelID: modelID, systemPrompt: instructions, content: content,
+                                           tokenLimit: repairing ? 1600 : 800)
             // Keep successful oMLX requests on the fast MTP path. Ask for
             // constrained decoding only after an actual malformed completion.
             if repairing && !rejected.contains(.schema) {
@@ -267,9 +259,9 @@ public actor HTTPModelClient {
             do {
                 let data = try await responseData(for: request)
                 try Task.checkCancellation()
-                return try VisualDescriptionOutput.readCompletion(data)
+                return try VisualDescriptionOutput.readCompletion(data, requestedModelID: modelID)
             } catch let ModelServiceError.httpStatus(status, body) {
-                guard let option = DescriptionOptions.rejection(status: status, body: body, payload: payload) else {
+                guard let option = ChatGenerationOptions.rejection(status: status, body: body, payload: payload) else {
                     throw ModelServiceError.httpStatus(status, body)
                 }
                 descriptionOptions[endpoint, default: []].insert(option)
@@ -350,32 +342,6 @@ private struct AlignmentResponse: Decodable { let items: [AlignedToken] }
 private struct DescriptionEndpoint: Hashable {
     let url: URL
     let model: String
-}
-
-private struct DescriptionOptions: OptionSet {
-    let rawValue: Int
-    static let template = Self(rawValue: 1 << 0)
-    static let temperature = Self(rawValue: 1 << 1)
-    static let legacyTokenLimit = Self(rawValue: 1 << 2)
-    static let schema = Self(rawValue: 1 << 3)
-
-    // Only negotiate parameters actually sent and explicitly rejected. Each
-    // option disappears from subsequent requests for this endpoint and model.
-    static func rejection(status: Int, body: String, payload: [String: Any]) -> Self? {
-        guard [400, 422, 501].contains(status) else { return nil }
-        let message = body.lowercased()
-        let unsupported = ["unsupported", "not supported", "does not support", "unknown",
-                           "unrecognized", "unexpected", "not permitted", "not allowed",
-                           "extra_forbidden", "only the default", "not implemented"]
-        guard unsupported.contains(where: message.contains) else { return nil }
-        for (key, option) in [("chat_template_kwargs", Self.template), ("temperature", .temperature),
-                              ("max_tokens", .legacyTokenLimit), ("response_format", .schema)]
-            where payload[key] != nil && message.contains(key) {
-            return option
-        }
-        if payload["response_format"] != nil && message.contains("json_schema") { return .schema }
-        return nil
-    }
 }
 
 private struct EmbeddingRequest: Encodable {

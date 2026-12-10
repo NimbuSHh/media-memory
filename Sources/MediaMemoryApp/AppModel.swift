@@ -83,17 +83,6 @@ struct LibraryActivity: Equatable {
     let isRunning: Bool
 }
 
-/// 展示用的片段描述：内容 + 两类过期标记。
-/// 配置性过期（旧版 prompt/模型）只标记、手动重跑；数据性过期（证据已
-/// 重新提交）由 reconcile 自动重跑，标记覆盖等待窗口。
-struct DisplayedSegmentDescription: Equatable {
-    let cached: CachedSegmentDescription
-    let isConfigStale: Bool
-    let isEvidenceStale: Bool
-
-    var isStale: Bool { isConfigStale || isEvidenceStale }
-}
-
 enum AppStartupPhase: Equatable {
     case loadingLocalData
     case ready
@@ -135,7 +124,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var selectedAsset: MediaAssetRecord?
     @Published private(set) var selectedResult: SearchResult?
     @Published private(set) var assetDetail: AssetLibraryDetail?
-    @Published private(set) var segmentDescriptions: [String: DisplayedSegmentDescription] = [:]
+    @Published private(set) var segmentDescriptions: [String: CachedSegmentDescription] = [:]
     @Published private(set) var staleDescriptionAssetCount = 0
     @Published private(set) var searchResults: [SearchResult] = []
     @Published private(set) var indexingProgress = IndexingProgress(
@@ -549,19 +538,6 @@ final class AppModel: ObservableObject {
 
     // MARK: 描述手动重跑（prompt/模型变更不再自动触发）
 
-    /// 判定描述的展示状态：配置性过期按媒体类型比较各自的当前 prompt。
-    private func displayed(
-        _ cached: CachedSegmentDescription,
-        mediaKind: MediaKind
-    ) -> DisplayedSegmentDescription {
-        DisplayedSegmentDescription(
-            cached: cached,
-            isConfigStale: cached.promptVersion != DescriptionService.promptVersion(for: mediaKind)
-                || cached.modelID != configuration?.description.derivationID,
-            isEvidenceStale: !cached.isEvidenceCurrent
-        )
-    }
-
     /// 重跑整个视频的描述（不动证据链）。
     func regenerateAssetDescriptions(_ asset: MediaAssetRecord) {
         runLibraryOperation(status: "正在重新排队描述…") { model in
@@ -780,10 +756,14 @@ final class AppModel: ObservableObject {
     func select(result: SearchResult) {
         assetDetailLoadTask?.cancel()
         detailGeneration += 1
-        selectedDescriptionTask?.cancel()
         selectedResult = result
         segmentDescriptions = [:]
         play(asset: result.asset, startMS: result.playbackStartMS)
+        loadResultDescription(result)
+    }
+
+    private func loadResultDescription(_ result: SearchResult) {
+        selectedDescriptionTask?.cancel()
         selectedDescriptionTask = Task { [weak self] in
             guard let self, let readDatabase = self.readDatabase else { return }
             let cached = try? await readDatabase.latestDescription(
@@ -791,10 +771,7 @@ final class AppModel: ObservableObject {
             )
             guard !Task.isCancelled else { return }
             if self.selectedResult?.segment.id == result.segment.id, let cached {
-                self.segmentDescriptions[result.segment.id] = self.displayed(
-                    cached,
-                    mediaKind: result.asset.mediaKind
-                )
+                self.segmentDescriptions[result.segment.id] = cached
             }
             self.selectedDescriptionTask = nil
         }
@@ -2195,6 +2172,10 @@ final class AppModel: ObservableObject {
         descriptionStatusMessage = "\(stageName(event.stage))：\(event.assetName) · 片段 \(event.segmentOrdinal + 1)"
         scheduleDetailRefresh(matching: event.assetID)
         if event.stage == "described" {
+            if let result = selectedResult, result.asset.id == event.assetID,
+               result.segment.ordinal == event.segmentOrdinal {
+                loadResultDescription(result)
+            }
             recordSourceMaterialization(assetID: event.assetID)
         }
         refreshProcessingStatusThrottled()
@@ -2471,9 +2452,8 @@ final class AppModel: ObservableObject {
                 guard generation == self.detailGeneration,
                       self.selectedAsset?.id == asset.id,
                       self.selectedResult == nil else { return }
-                let cached = descriptions.mapValues { self.displayed($0, mediaKind: asset.mediaKind) }
                 self.assetDetail = detail
-                self.segmentDescriptions = cached
+                self.segmentDescriptions = descriptions
                 self.assetDetailLoadTask = nil
             } catch is CancellationError {
                 return
@@ -2647,7 +2627,7 @@ final class AppModel: ObservableObject {
                 if item.status == .readyToPlay { ready = true; break }
                 if item.status == .failed {
                     finishPlayerPreparation(
-                        error: item.error?.localizedDescription ?? "无法打开视频，远程文件可能不可用。",
+                        error: item.error?.localizedDescription ?? "无法打开视频，请检查源文件是否可读取。",
                         generation: generation
                     )
                     return

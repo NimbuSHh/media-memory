@@ -1,6 +1,6 @@
 import Foundation
 
-/// 描述车道：串行消费"已建库但缺少当前版本描述"的片段，逐个调用 Qwen3.8。
+/// 描述车道：串行消费"已建库但缺少当前版本描述"的片段，逐个调用配置的画面描述服务。
 /// 与证据车道（SegmentIndexer）并行运行；暂停与恢复通过任务取消实现，
 /// 重启后由 reconcile 恢复队列，已完成的描述直接命中缓存。
 public actor DescriptionQueue {

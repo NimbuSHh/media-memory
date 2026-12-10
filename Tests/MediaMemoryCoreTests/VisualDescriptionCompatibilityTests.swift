@@ -29,7 +29,10 @@ final class VisualDescriptionCompatibilityTests: XCTestCase {
             ["type": "text", "text": String(item.dropFirst(12))]
         ]
         let reply = try completion(content: parts)
-        XCTAssertEqual(try VisualDescriptionOutput.readCompletion(Data(reply.utf8)).summary, "蓝底白圆")
+        let description = try VisualDescriptionOutput.readCompletion(Data(reply.utf8), requestedModelID: "alias")
+        XCTAssertEqual(description.summary, "蓝底白圆")
+        XCTAssertEqual(description.generationModel?.displayName, "alias")
+        XCTAssertNil(description.generationModel?.reportedID)
     }
 
     func testTruncationRegeneratesWithSchemaAndTheOriginalFramesAndEvidence() async throws {

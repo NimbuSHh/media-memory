@@ -1,6 +1,6 @@
 import Foundation
 
-/// Wire format only. Persisted descriptions keep their existing Codable representation.
+/// Only the service envelope can supply model attribution.
 enum VisualDescriptionOutput {
     static var format: [String: Any] {
         let strings: [String: Any] = ["type": "array", "items": ["type": "string"]]
@@ -19,7 +19,7 @@ enum VisualDescriptionOutput {
         ]]
     }
 
-    static func readCompletion(_ data: Data) throws -> SegmentDescription {
+    static func readCompletion(_ data: Data, requestedModelID: String) throws -> SegmentDescription {
         guard let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = response["choices"] as? [[String: Any]], let choice = choices.first,
               let message = choice["message"] as? [String: Any] else {
@@ -34,11 +34,12 @@ enum VisualDescriptionOutput {
         if choice["finish_reason"] as? String == "length" {
             throw ModelServiceError.invalidModelOutput("输出达到长度上限，画面描述可能不完整")
         }
-        if let text = message["content"] as? String { return try decode(text) }
-        let text = parts?.compactMap { part in
+        let text = message["content"] as? String ?? parts?.compactMap { part in
             part["type"] as? String == "text" ? part["text"] as? String : nil
         }.joined() ?? ""
-        return try decode(text)
+        var description = try decode(text)
+        description.generationModel = GenerationModel(requestedID: requestedModelID, reportedID: response["model"] as? String)
+        return description
     }
 
     static func decode(_ text: String) throws -> SegmentDescription {

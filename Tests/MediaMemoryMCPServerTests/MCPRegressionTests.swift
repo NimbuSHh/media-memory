@@ -46,17 +46,20 @@ final class MCPRegressionTests: XCTestCase {
     func testEvidenceRecommitExposesStaleDescriptionUntilRegenerated() async throws {
         let fixture = try await MCPSearchFixture()
         let backend = try await fixture.makeBackend()
-        func saveDescription() async throws {
+        func saveDescription(reported: Bool = false) async throws {
+            let metadata = reported ? #","generationModel":{"requestedID":"router","reportedID":"vision-v2"}"# : ""
+            let json = #"{"summary":"站台上的人群","visibleDetails":[],"uncertainty":[]\#(metadata)}"#
+            let description = try JSONDecoder().decode(SegmentDescription.self, from: Data(json.utf8))
             let revision = try await fixture.writer.descriptionInputRevision(segmentID: fixture.segmentID)
             try await fixture.writer.saveDescription(
                 segmentID: fixture.segmentID,
                 sourceFingerprint: "stable-fingerprint",
                 expectedInputRevision: try XCTUnwrap(revision),
-                modelID: "description-model",
+                modelID: reported ? "router@0011223344556677" : "description-model",
                 runtimeVersion: "test",
                 promptVersion: "prompt-v1",
                 inputVersion: "description-v1",
-                description: SegmentDescription(summary: "站台上的人群", visibleDetails: [], uncertainty: [])
+                description: description
             )
         }
         func detail() async throws -> MCPToolOutcome {
@@ -78,10 +81,15 @@ final class MCPRegressionTests: XCTestCase {
         XCTAssertEqual(try firstDescription(stale)["isEvidenceCurrent"], .bool(false))
         XCTAssertTrue(stale.text.contains("证据已更新"))
         XCTAssertEqual(try firstDescription(stale)["modelID"], .string("description-model"))
-        try await saveDescription()
+        XCTAssertEqual(try firstDescription(stale)["requestedModelID"], .string("description-model"))
+        XCTAssertEqual(try firstDescription(stale)["reportedModelID"], .null)
+        try await saveDescription(reported: true)
         let fresh = try await detail()
         XCTAssertEqual(try firstDescription(fresh)["isEvidenceCurrent"], .bool(true))
         XCTAssertFalse(fresh.text.contains("证据已更新"))
+        XCTAssertEqual(try firstDescription(fresh)["modelID"], .string("router@0011223344556677"))
+        XCTAssertEqual(try firstDescription(fresh)["requestedModelID"], .string("router"))
+        XCTAssertEqual(try firstDescription(fresh)["reportedModelID"], .string("vision-v2"))
     }
 
     func testServerVersionComesFromHostAppInfoPlist() throws {

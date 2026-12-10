@@ -256,7 +256,7 @@ public struct SegmentIndexOutput: Sendable {
 }
 
 public enum SearchEvidenceKind: String, Codable, Hashable, Sendable {
-    /// Qwen 画面描述中的可观察内容；不是 ASR 或 OCR 原文。
+    /// 画面描述中的可观察内容；不是 ASR 或 OCR 原文。
     case visual
     case transcript
     case ocr
@@ -517,19 +517,35 @@ public struct JobDashboardSnapshot: Sendable {
     }
 }
 
-/// 片段描述是 Qwen3.8 的视觉理解输出，只覆盖它能实际观察的内容：
+/// 片段描述只覆盖视觉模型能实际观察的内容：
 /// 关键帧画面，加上输入中提供的 ASR/OCR 证据。语音的权威来源是 ASR
 /// 证据，画面文字的权威来源是 OCR 证据——描述不重复、不冒充它们。
 public struct SegmentDescription: Codable, Equatable, Sendable {
     public let summary: String
     public let visibleDetails: [String]
     public let uncertainty: [String]
+    /// Transport metadata, supplied by the caller and the service envelope.
+    /// Older cached descriptions have no such field.
+    public internal(set) var generationModel: GenerationModel?
 
     public init(summary: String, visibleDetails: [String], uncertainty: [String]) {
         self.summary = summary
         self.visibleDetails = visibleDetails
         self.uncertainty = uncertainty
     }
+}
+
+public struct GenerationModel: Codable, Equatable, Sendable {
+    public let requestedID: String
+    public let reportedID: String?
+
+    init(requestedID: String, reportedID: String?) {
+        self.requestedID = requestedID
+        let name = reportedID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.reportedID = name.isEmpty ? nil : name
+    }
+
+    public var displayName: String { reportedID ?? requestedID }
 }
 
 extension SegmentDescription {
@@ -547,6 +563,11 @@ public struct CachedSegmentDescription: Equatable, Sendable {
     public let inputVersion: String
     public let promptVersion: String
     public let modelID: String
+    public var generationModel: GenerationModel? {
+        description.generationModel ?? ModelEndpoint.modelName(fromStoredID: modelID).map {
+            GenerationModel(requestedID: $0, reportedID: nil)
+        }
+    }
     public let createdAt: Date
     /// 生成时的证据 revision 与当前向量 revision 是否一致（遗留缺 revision
     /// 的行按一致处理，与 reconcile 的收养口径相同）。不一致表示证据已

@@ -198,9 +198,10 @@ public enum ModelCapabilityTester {
         let secondURL = directory.appending(path: "second-frame.png")
         try writeTestPNG(to: secondURL, circleX: 50)
         let second = TimedImageInput(timeMS: 1000, url: secondURL)
+        var reportedModels: [String] = []
         for (kind, frames) in [(MediaKind.image, [first]), (.video, [first, second])] {
             try Task.checkCancellation()
-            _ = try await client.describeSegment(
+            let description = try await client.describeSegment(
                 endpointURL: endpointURL,
                 apiKey: credentials.description,
                 kind: kind,
@@ -208,8 +209,12 @@ public enum ModelCapabilityTester {
                 evidenceText: "没有用户数据；这是应用生成的连通性测试图片。",
                 modelID: configuration.description.modelID
             )
+            if let name = description.generationModel?.reportedID, !reportedModels.contains(name) {
+                reportedModels.append(name)
+            }
         }
-        return ModelCapabilityTestReport(role: .description, detail: "单图与双帧视频均返回了有效描述")
+        let models = reportedModels.isEmpty ? "" : "。服务返回的模型：" + reportedModels.joined(separator: "、")
+        return ModelCapabilityTestReport(role: .description, detail: "单图与双帧视频均返回了有效描述" + models)
     }
 
     private static func makeWorker(

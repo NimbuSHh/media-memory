@@ -157,8 +157,10 @@ public actor CullingComparisonService {
             try run.dispatch(request)
             try await willDispatch(run)
             let activeStart = Date()
-            let responseText: String
-            do { responseText = try await CullingAutoAnalyzer.completionText(request: urlRequest, session: session) }
+            let completion: CullingAutoAnalyzer.Completion
+            do {
+                completion = try await CullingAutoAnalyzer.completion(request: urlRequest, requestedModelID: resolved.modelID, session: session)
+            }
             catch {
                 run.activeSeconds += max(0, Date().timeIntervalSince(activeStart))
                 throw error
@@ -166,6 +168,7 @@ public actor CullingComparisonService {
             run.activeSeconds += max(0, Date().timeIntervalSince(activeStart))
             try Task.checkCancellation()
             let postprocessingStart = Date()
+            let responseText = completion.text
             guard responseText.utf8.count <= 65_536, let data = responseText.data(using: .utf8) else {
                 throw CullingComparisonError.invalidResponse("响应超过大小限制")
             }
@@ -177,7 +180,7 @@ public actor CullingComparisonService {
             if !scoreEvidence.isEmpty {
                 run.attemptedScoringIDs = Array(Set(run.attemptedScoringIDs ?? []).union(scoreEvidence.map { $0.input.asset.id })).sorted()
                 let parsed = CullingAutoAnalyzer.parseJointScores(responseText, evidence: scoreEvidence,
-                    aliases: aliases, modelID: resolved.modelID)
+                    aliases: aliases, modelID: completion.model.displayName)
                 for result in parsed {
                     guard let input = byID[result.assetID], let suggestion = result.suggestion else {
                         run.latestAnalysisResults?.append(result); continue
@@ -199,7 +202,7 @@ public actor CullingComparisonService {
                 // Missing/malformed checks fall back to the existing targeted
                 // review. Valid inconclusive checks already settle this attempt.
                 if let suggestion = try? CullingAutoAnalyzer.parseJointTechnicalReview(responseText, alias: alias,
-                    asset: input.asset, previous: previous, evidence: evidence, modelID: resolved.modelID) {
+                    asset: input.asset, previous: previous, evidence: evidence, modelID: completion.model.displayName) {
                     run.latestAnalysisResults?.append(.init(assetID: id, suggestion: suggestion, failure: nil))
                 }
             }
@@ -300,15 +303,8 @@ public actor CullingComparisonService {
             content.append(["type": "text", "text": "证据图\(index)；ID=\(alias)；原尺寸细节=\(stamp.sourcePixelDetail)；整图区域=\(stamp.region)"])
             content.append(["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(picture.jpeg.base64EncodedString())"]])
         }
-        let payload: [String: Any] = ["model": endpoint.modelID, "temperature": 0, "max_tokens": 2048 + scoringIDs.count * 320 + technicalReviewPrompts.count * 700, "stream": false,
-            "messages": [["role": "system", "content": systemPrompt + "\n" + CullingAutoAnalyzer.jointAssessmentInstructions], ["role": "user", "content": content]],
-            "chat_template_kwargs": ["enable_thinking": false]]
-        var result = URLRequest(url: endpoint.url)
-        result.httpMethod = "POST"; result.timeoutInterval = 180; result.httpShouldHandleCookies = false
-        result.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if endpoint.requiresBearer { result.setValue("Bearer \(apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization") }
-        result.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        return result
+        return try endpoint.chatRequest(apiKey: apiKey, systemPrompt: systemPrompt + "\n" + CullingAutoAnalyzer.jointAssessmentInstructions,
+                                        content: content, tokenLimit: 2048 + scoringIDs.count * 320 + technicalReviewPrompts.count * 700)
     }
 
     nonisolated static let anchorInstruction = "基准没有优先权；必须为每个其他成员返回与它的一条直接关系。"

@@ -154,11 +154,12 @@ final class CullingAutoAnalyzerTests: XCTestCase, @unchecked Sendable {
     func testTransportStatusErrorsDoNotExposeCredentialsOrServerBody() async throws {
         let session = makeSession()
         defer { session.invalidateAndCancel() }
-        let success = try await CullingAutoAnalyzer.completionText(request: request("ok"), session: session)
-        XCTAssertEqual(success, "{\"grade\":4}")
+        let success = try await CullingAutoAnalyzer.completion(request: request("ok"), requestedModelID: "alias", session: session)
+        XCTAssertEqual(success.model.displayName, "served-vision")
+        XCTAssertEqual(success.text, "{\"grade\":4}")
         for path in ["unauthorized", "unreachable", "server-error"] {
             do {
-                _ = try await CullingAutoAnalyzer.completionText(request: request(path), session: session)
+                _ = try await CullingAutoAnalyzer.completion(request: request(path), requestedModelID: "alias", session: session)
                 XCTFail("Expected service failure")
             } catch let error as CullingAutoAnalysisError {
                 XCTAssertTrue(error.isServiceFailure)
@@ -166,16 +167,30 @@ final class CullingAutoAnalyzerTests: XCTestCase, @unchecked Sendable {
             }
         }
         do {
-            _ = try await CullingAutoAnalyzer.completionText(request: request("truncated"), session: session)
+            _ = try await CullingAutoAnalyzer.completion(request: request("truncated"), requestedModelID: "alias", session: session)
             XCTFail("Truncated response cannot become a rating")
         } catch let error as CullingAutoAnalysisError { XCTAssertFalse(error.isServiceFailure) }
+    }
+
+    func testSelectionRetriesOnlyRejectedGenerationOptionsAndKeepsTheRequestModel() async throws {
+        let session = makeSession()
+        defer { session.invalidateAndCancel() }
+        var call = request("strict")
+        call.httpMethod = "POST"
+        call.httpBody = try JSONSerialization.data(withJSONObject: [
+            "model": "alias", "messages": ["test"], "max_tokens": 100, "temperature": 0,
+            "chat_template_kwargs": ["enable_thinking": false]
+        ])
+        let result = try await CullingAutoAnalyzer.completion(request: call, requestedModelID: "alias", session: session)
+        XCTAssertEqual(result.model.requestedID, "alias")
+        XCTAssertEqual(result.model.reportedID, "served-vision")
     }
 
     func testTransportCancellationPropagatesWithoutFallback() async throws {
         let session = makeSession()
         defer { session.invalidateAndCancel() }
         let request = request("pending")
-        let task = Task { try await CullingAutoAnalyzer.completionText(request: request, session: session) }
+        let task = Task { try await CullingAutoAnalyzer.completion(request: request, requestedModelID: "alias", session: session) }
         try await Task.sleep(for: .milliseconds(10))
         task.cancel()
         do { _ = try await task.value; XCTFail("Cancelled request must not return a rating") }
@@ -249,10 +264,21 @@ private final class CullingModelURLProtocol: URLProtocol, @unchecked Sendable {
         let path = request.url!.lastPathComponent
         if path == "pending" { return }
         if path == "unreachable" { client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost)); return }
-        let status = path == "unauthorized" ? 401 : path == "server-error" ? 500 : 200
-        let payload: [String: Any] = status == 200
-            ? ["choices": [["message": ["content": "{\"grade\":4}"], "finish_reason": path == "truncated" ? "length" : "stop"]]]
+        var status = path == "unauthorized" ? 401 : path == "server-error" ? 500 : 200
+        var payload: [String: Any] = status == 200
+            ? ["model": "served-vision", "choices": [["message": ["content": "{\"grade\":4}"], "finish_reason": path == "truncated" ? "length" : "stop"]]]
             : ["error": "Bearer do-not-leak"]
+        if path == "strict" {
+            let body = ModelURLProtocol.decodeBody(request)
+            if let key = ["chat_template_kwargs", "temperature", "max_tokens"].first(where: { body?[$0] != nil }) {
+                status = 422
+                payload = ["error": "unsupported parameter " + key]
+            } else if body?["model"] as? String != "alias" || body?["max_completion_tokens"] as? Int != 100
+                        || body?["messages"] as? [String] != ["test"] {
+                status = 400
+                payload = ["error": "request lost required fields"]
+            }
+        }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: payload))

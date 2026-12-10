@@ -934,7 +934,7 @@ struct ContentView: View {
                                         HStack(spacing: 10) {
                                             ProgressView().controlSize(.small)
                                                 .tint(.white)
-                                            Text("正在打开远程视频…")
+                                            Text("正在打开视频…")
                                                 .font(.callout)
                                                 .foregroundStyle(.white)
                                         }
@@ -969,7 +969,7 @@ struct ContentView: View {
                             )
                         }
                         evidenceSection(result)
-                        descriptionSection(for: result.segment.id, describeStatus: nil)
+                        descriptionSection(for: result.segment.id, mediaKind: asset.mediaKind, describeStatus: nil)
                     } else {
                         assetMetaSection(asset)
                         assetSegmentsSection(for: asset)
@@ -1053,9 +1053,12 @@ struct ContentView: View {
     /// 描述在建库后由描述车道自动批量生成；这里只展示结果或队列状态。
     private func descriptionSection(
         for segmentID: String,
+        mediaKind: MediaKind,
         describeStatus: JobStatus?
     ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let cached = model.segmentDescriptions[segmentID]
+        let endpoint = model.configuration?.description
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("模型描述").font(.headline)
                 Spacer()
@@ -1063,14 +1066,19 @@ struct ContentView: View {
                     ProgressView().controlSize(.small)
                 }
             }
-            Text("描述由 Qwen3.8 在后台生成；可观察内容用于补充画面召回，不确定项不参与检索。")
+            Text(Self.descriptionModelCaption(cached: cached, endpoint: endpoint))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if let display = model.segmentDescriptions[segmentID] {
+                .textSelection(.enabled)
+            Text("可观察内容用于画面检索，不确定项不参与检索。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let cached {
                 SegmentDescriptionContent(
-                    cached: display.cached,
-                    isConfigStale: display.isConfigStale,
-                    isEvidenceStale: display.isEvidenceStale
+                    cached: cached,
+                    isConfigStale: cached.promptVersion != DescriptionService.promptVersion(for: mediaKind)
+                        || (endpoint.map { $0.derivationID != cached.modelID } ?? false),
+                    isEvidenceStale: !cached.isEvidenceCurrent
                 )
             } else {
                 Text(descriptionQueueText(describeStatus))
@@ -1082,13 +1090,23 @@ struct ContentView: View {
         .background(.purple.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
     }
 
+    static func descriptionModelCaption(cached: CachedSegmentDescription?, endpoint: ModelEndpoint?) -> String {
+        if let cached {
+            guard let model = cached.generationModel else { return "生成模型未记录" }
+            if let reported = model.reportedID { return "生成模型：\(reported)" }
+            return "生成时请求的模型：\(model.requestedID)"
+        }
+        guard let endpoint else { return "尚未取得描述模型配置" }
+        return "当前描述模型：\(endpoint.modelID)"
+    }
+
     private func descriptionQueueText(_ status: JobStatus?) -> String {
         switch status {
         case .running: "正在生成描述…"
         case .pending: "描述排队中，生成后会自动出现。"
         case .failed, .cancelled: "描述生成失败，可稍后在左下角重试。"
         case .succeeded: "描述已生成，结果即将显示…"
-        case nil: "描述还在后台队列中，生成后会自动出现。"
+        case nil: "暂无描述。"
         }
     }
 
@@ -1211,7 +1229,7 @@ struct ContentView: View {
                         }
                     }
                     if let selected = detail.segments.first(where: { $0.segment.id == selectedSegmentID }) {
-                        selectedSegmentPanel(selected, detail: detail, hasTimeline: asset.hasTimeline)
+                        selectedSegmentPanel(selected, detail: detail, asset: asset)
                     }
                 }
             } else {
@@ -1331,12 +1349,12 @@ struct ContentView: View {
     private func selectedSegmentPanel(
         _ info: AssetSegmentInfo,
         detail: AssetLibraryDetail,
-        hasTimeline: Bool
+        asset: MediaAssetRecord
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Label {
-                    Text(hasTimeline
+                    Text(asset.hasTimeline
                         ? "片段 \(info.segment.ordinal + 1) · \(formatTime(info.segment.startMS))–\(formatTime(info.segment.endMS))"
                         : "片段 \(info.segment.ordinal + 1)")
                 } icon: {
@@ -1347,7 +1365,7 @@ struct ContentView: View {
                 Button {
                     model.playFromSegment(info.segment)
                 } label: {
-                    Label(hasTimeline ? "播放" : "查看", systemImage: hasTimeline ? "play.fill" : "photo")
+                    Label(asset.hasTimeline ? "播放" : "查看", systemImage: asset.hasTimeline ? "play.fill" : "photo")
                 }
                 .controlSize(.small)
             }
@@ -1404,7 +1422,7 @@ struct ContentView: View {
             }
 
             if info.isIndexed {
-                descriptionSection(for: info.segment.id, describeStatus: info.describeStatus)
+                descriptionSection(for: info.segment.id, mediaKind: asset.mediaKind, describeStatus: info.describeStatus)
             }
 
             HStack(spacing: 12) {
@@ -1771,7 +1789,6 @@ private struct ModelSettingsView: View {
                     draft: $model.settingsDraft.asr,
                     testState: model.modelTestState(for: .asr),
                     isAnyTestRunning: model.isTestingModels,
-                    supportsLocalWorker: false,
                     authenticationChanged: { model.loadCredentialForSettingsIfNeeded(.asr) },
                     testAction: { model.testModel(.asr) }
                 )
@@ -1780,7 +1797,6 @@ private struct ModelSettingsView: View {
                     draft: $model.settingsDraft.aligner,
                     testState: model.modelTestState(for: .aligner),
                     isAnyTestRunning: model.isTestingModels,
-                    supportsLocalWorker: true,
                     authenticationChanged: { model.loadCredentialForSettingsIfNeeded(.aligner) },
                     testAction: { model.testModel(.aligner) }
                 )
@@ -1789,7 +1805,6 @@ private struct ModelSettingsView: View {
                     draft: $model.settingsDraft.embedding,
                     testState: model.modelTestState(for: .embedding),
                     isAnyTestRunning: model.isTestingModels,
-                    supportsLocalWorker: true,
                     authenticationChanged: { model.loadCredentialForSettingsIfNeeded(.embedding) },
                     testAction: { model.testModel(.embedding) }
                 )
@@ -1798,7 +1813,6 @@ private struct ModelSettingsView: View {
                     draft: $model.settingsDraft.description,
                     testState: model.modelTestState(for: .description),
                     isAnyTestRunning: model.isTestingModels,
-                    supportsLocalWorker: false,
                     authenticationChanged: { model.loadCredentialForSettingsIfNeeded(.description) },
                     testAction: { model.testModel(.description) }
                 )
@@ -1859,7 +1873,6 @@ private struct ModelEndpointEditor: View {
     @Binding var draft: ModelEndpointDraft
     let testState: ModelTestState
     let isAnyTestRunning: Bool
-    let supportsLocalWorker: Bool
     let authenticationChanged: () -> Void
     let testAction: () -> Void
 
@@ -1872,10 +1885,12 @@ private struct ModelEndpointEditor: View {
                     .disabled(isAnyTestRunning || testState.phase == .testing)
             }
 
-            if supportsLocalWorker {
+            let transports = ModelConfiguration.allowedTransports(for: role)
+            if transports.count > 1 {
                 Picker("接口", selection: $draft.transport) {
-                    Text("HTTP 服务").tag(httpTransport)
-                    Text("内置本地 Worker").tag(ModelTransport.localWorker)
+                    ForEach(ModelTransport.allCases.filter(transports.contains), id: \.self) { transport in
+                        Text(transport == .localWorker ? "内置本地 Worker" : "HTTP 服务").tag(transport)
+                    }
                 }
                 .pickerStyle(.segmented)
             }
@@ -1955,15 +1970,6 @@ private struct ModelEndpointEditor: View {
         case .failed:
             Label("失败", systemImage: "xmark.circle.fill")
                 .foregroundStyle(.red)
-        }
-    }
-
-    private var httpTransport: ModelTransport {
-        switch role {
-        case .asr: .openAITranscription
-        case .aligner: .mediaMemoryAlignment
-        case .embedding: .mediaMemoryEmbedding
-        case .description: .openAIChatCompletion
         }
     }
 

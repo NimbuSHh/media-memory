@@ -95,6 +95,23 @@ public actor CullingAutoAnalyzer {
         let url: URL
         let modelID: String
         let requiresBearer: Bool
+
+        func chatRequest(apiKey: String, systemPrompt: String, content: [[String: Any]], tokenLimit: Int) throws -> URLRequest {
+            var payload = ChatGenerationOptions().payload(modelID: modelID, systemPrompt: systemPrompt,
+                                                          content: content, tokenLimit: tokenLimit)
+            payload["stream"] = false
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 180
+            request.httpShouldHandleCookies = false
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if requiresBearer {
+                let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            }
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            return request
+        }
     }
 
     nonisolated static func resolveEndpoint(_ endpoint: ModelEndpoint?, apiKey: String) throws -> ResolvedEndpoint {
@@ -152,9 +169,9 @@ public actor CullingAutoAnalyzer {
         try Task.checkCancellation()
         _ = try await inspector.verifySource(asset: asset, url: url)
         let request = try makeRequest(endpoint: endpoint, apiKey: apiKey, asset: asset, purpose: purpose, evidence: evidence)
-        let content = try await completionText(request: request, session: session)
+        let completion = try await completion(request: request, requestedModelID: endpoint.modelID, session: session)
         try Task.checkCancellation()
-        var suggestion = try parse(content, asset: asset, evidence: evidence, modelID: endpoint.modelID, requireDimensions: true)
+        var suggestion = try parse(completion.text, asset: asset, evidence: evidence, modelID: completion.model.displayName, requireDimensions: true)
         if asset.mediaKind == .image {
             suggestion = try applyingLearnedAesthetic(suggestion, learned: await inspector.learnedAesthetic(asset: asset, url: url))
         }
@@ -293,20 +310,8 @@ public actor CullingAutoAnalyzer {
             content.append(["type": "text", "text": "证据图\(index + 1)：\(image.label)；整图区域=\(image.region?.description ?? "全图")；原始像素细节=\(image.sourcePixelDetail)；检查提示：\(metricsSummary(image.metrics))"])
             content.append(["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(image.jpeg.base64EncodedString())"]])
         }
-        let payload: [String: Any] = ["model": endpoint.modelID,
-            "messages": [["role": "system", "content": system], ["role": "user", "content": content]],
-            "temperature": 0, "max_tokens": 1_000, "stream": false,
-            "chat_template_kwargs": ["enable_thinking": false]]
-        // oMLX MTP does not support grammar decoding; validate the JSON reply
-        // locally rather than changing the existing description transport.
-        var request = URLRequest(url: endpoint.url)
-        request.httpMethod = "POST"; request.timeoutInterval = 180
-        request.httpShouldHandleCookies = false
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if endpoint.requiresBearer, !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        return request
+        return try endpoint.chatRequest(apiKey: apiKey, systemPrompt: system,
+                                        content: content, tokenLimit: 1_000)
     }
 
     private nonisolated static func metricsSummary(_ metrics: CullingImageMetrics) -> String {
@@ -328,7 +333,28 @@ public actor CullingAutoAnalyzer {
         return hints.joined(separator: " ")
     }
 
-    nonisolated static func completionText(request: URLRequest, session: URLSession) async throws -> String {
+    struct Completion: Sendable {
+        let text: String
+        let model: GenerationModel
+    }
+
+    nonisolated static func completion(request: URLRequest, requestedModelID: String, session: URLSession) async throws -> Completion {
+        var request = request
+        while true {
+            try Task.checkCancellation()
+            let (data, http) = try await send(request, session: session)
+            if (200..<300).contains(http.statusCode) {
+                return try decodeCompletion(data, requestedModelID: requestedModelID)
+            }
+            if http.statusCode == 401 || http.statusCode == 403 { throw CullingAutoAnalysisError.unauthorized }
+            guard let retry = try ChatGenerationOptions.retryBody(status: http.statusCode, response: data, request: request) else {
+                throw CullingAutoAnalysisError.httpStatus(http.statusCode)
+            }
+            request.httpBody = retry
+        }
+    }
+
+    private nonisolated static func send(_ request: URLRequest, session: URLSession) async throws -> (Data, HTTPURLResponse) {
         let data: Data, response: URLResponse
         do { (data, response) = try await session.data(for: request) }
         catch {
@@ -337,8 +363,10 @@ public actor CullingAutoAnalyzer {
             throw CullingAutoAnalysisError.networkFailure
         }
         guard let http = response as? HTTPURLResponse else { throw CullingAutoAnalysisError.networkFailure }
-        if http.statusCode == 401 || http.statusCode == 403 { throw CullingAutoAnalysisError.unauthorized }
-        guard (200..<300).contains(http.statusCode) else { throw CullingAutoAnalysisError.httpStatus(http.statusCode) }
+        return (data, http)
+    }
+
+    private nonisolated static func decodeCompletion(_ data: Data, requestedModelID: String) throws -> Completion {
         guard data.count <= 1_024 * 1_024,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = root["choices"] as? [[String: Any]], let first = choices.first,
@@ -347,7 +375,7 @@ public actor CullingAutoAnalyzer {
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw CullingAutoAnalysisError.invalidModelOutput("响应缺少完整结构化内容。")
         }
-        return text
+        return Completion(text: text, model: GenerationModel(requestedID: requestedModelID, reportedID: root["model"] as? String))
     }
 
     private struct Reply: Decodable {

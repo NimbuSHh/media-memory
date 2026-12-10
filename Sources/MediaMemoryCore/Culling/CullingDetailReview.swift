@@ -47,16 +47,16 @@ extension CullingAutoAnalyzer {
         }
         let request = try makeDetailReviewRequest(endpoint: endpoint, apiKey: apiKey, asset: asset,
             previous: previous, evidence: evidence, purpose: purpose)
-        let content = try await completionText(request: request, session: session)
+        let completion = try await completion(request: request, requestedModelID: endpoint.modelID, session: session)
         try Task.checkCancellation()
         do {
-            return try parseDetailReview(content, asset: asset, previous: previous,
-                                         evidence: evidence, modelID: endpoint.modelID)
+            return try parseDetailReview(completion.text, asset: asset, previous: previous,
+                                         evidence: evidence, modelID: completion.model.displayName)
         } catch CullingAutoAnalysisError.invalidModelOutput {
             // Invalid claimed evidence cannot change the earlier valid score.
             // Record an unresolved review instead of claiming the pixels passed.
             return try finishDetailReview(asset: asset, previous: previous, evidence: evidence,
-                modelID: endpoint.modelID, accepted: false, technical: nil, confidence: 1,
+                modelID: completion.model.displayName, accepted: false, technical: nil, confidence: 1,
                 reason: "细节响应未通过证据核验，保留原技术分；请人工核对主体细节。", checks: [])
         }
     }
@@ -76,18 +76,8 @@ extension CullingAutoAnalyzer {
             content.append(["type": "text", "text": "证据图\(index)：\(String(image.label.prefix(120)))；原尺寸细节=\(image.sourcePixelDetail)；整图区域=\(image.region?.description ?? "全图预览")"])
             content.append(["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(image.jpeg.base64EncodedString())"]])
         }
-        let payload: [String: Any] = ["model": endpoint.modelID,
-            "messages": [["role": "system", "content": detailReviewInstructions], ["role": "user", "content": content]],
-            "temperature": 0, "max_tokens": 700, "stream": false,
-            "chat_template_kwargs": ["enable_thinking": false]]
-        var request = URLRequest(url: endpoint.url)
-        request.httpMethod = "POST"; request.timeoutInterval = 180; request.httpShouldHandleCookies = false
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if endpoint.requiresBearer {
-            request.setValue("Bearer \(apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        return request
+        return try endpoint.chatRequest(apiKey: apiKey, systemPrompt: detailReviewInstructions,
+                                        content: content, tokenLimit: 700)
     }
 
     nonisolated static func detailReviewPrompt(asset: MediaAssetRecord, previous: CullingSuggestion,
