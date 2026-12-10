@@ -1,0 +1,19 @@
+{
+  "version": "0.3.8",
+  "build": "19",
+  "binarySHA256": "b8dd1d39d0ee5be1ed63fb41834dd5d6d8baf9b2cb1fc811c1e8602ed535b4f9",
+  "engine": "culling-auto-v4",
+  "calibration": "photo-aesthetic-blend-v1",
+  "installedAtUTC": "2026-10-27T07:25:56.172554+00:00",
+  "previousVersion": "0.3.7",
+  "previousBuild": "18",
+  "processesStopped": false,
+  "coreCodeSHA256": "992dfbe1b10e09832247c479b25c218dcfe99c0dfbcde19e935fab9ae4109a57",
+  "relatedCoreTestsPassed": 80,
+  "relatedCoreOptInSkipped": 1,
+  "replayGuardTestsPassed": 1,
+  "pythonTestsPassed": 8,
+  "integratedAppTestsPassed": 4,
+  "signatureVerified": true,
+  "runningAppRestarted": false
+}

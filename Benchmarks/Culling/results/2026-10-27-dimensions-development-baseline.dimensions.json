@@ -1,0 +1,168 @@
+{
+  "benchmark": "aadb-v1",
+  "engine": "culling-auto-v4",
+  "codeSHA256": "2bbb13da572eb88a25dffe63ef652372aa0e2fe2a05fe7529273e205d638ef7e",
+  "model": "Qwen3.8-27B-oQ4e-mtp",
+  "stages": {
+    "overview": {
+      "proxies": {
+        "composition": {
+          "spearman": 0.5048827544801263,
+          "clearPairCount": 3172,
+          "clearPairAccuracy": 0.780422446406053,
+          "limitation": "Partial proxy: balance and subject emphasis, not all composition.",
+          "components": {
+            "BalacingElements": {
+              "spearman": 0.41866441734769455,
+              "clearPairCount": 1995,
+              "clearPairAccuracy": 0.7784461152882205
+            },
+            "Object": {
+              "spearman": 0.3972677753225514,
+              "clearPairCount": 5119,
+              "clearPairAccuracy": 0.6680992381324478
+            }
+          }
+        },
+        "lightColor": {
+          "spearman": 0.5350348377268297,
+          "clearPairCount": 2884,
+          "clearPairAccuracy": 0.7926490984743412,
+          "limitation": "Partial proxy: harmony and lighting, not an absolute 0–5 reference.",
+          "components": {
+            "ColorHarmony": {
+              "spearman": 0.3983423002283259,
+              "clearPairCount": 3398,
+              "clearPairAccuracy": 0.6995291347851678
+            },
+            "Light": {
+              "spearman": 0.49608207802700016,
+              "clearPairCount": 3990,
+              "clearPairAccuracy": 0.7502506265664161
+            }
+          }
+        },
+        "expression": {
+          "spearman": 0.5031615545600646,
+          "clearPairCount": 4780,
+          "clearPairAccuracy": 0.7373430962343096,
+          "limitation": "Interesting content, not full expression, emotion or personal value.",
+          "components": {
+            "Content": {
+              "spearman": 0.5031615545600646,
+              "clearPairCount": 4780,
+              "clearPairAccuracy": 0.7373430962343096
+            }
+          }
+        }
+      },
+      "macroSpearman": 0.5143597155890068,
+      "dimensionEvidenceCount": 0,
+      "count": 120,
+      "allFiveEqualCount": 7
+    },
+    "final": {
+      "proxies": {
+        "composition": {
+          "spearman": 0.5048827544801263,
+          "clearPairCount": 3172,
+          "clearPairAccuracy": 0.780422446406053,
+          "limitation": "Partial proxy: balance and subject emphasis, not all composition.",
+          "components": {
+            "BalacingElements": {
+              "spearman": 0.41866441734769455,
+              "clearPairCount": 1995,
+              "clearPairAccuracy": 0.7784461152882205
+            },
+            "Object": {
+              "spearman": 0.3972677753225514,
+              "clearPairCount": 5119,
+              "clearPairAccuracy": 0.6680992381324478
+            }
+          }
+        },
+        "lightColor": {
+          "spearman": 0.5350348377268297,
+          "clearPairCount": 2884,
+          "clearPairAccuracy": 0.7926490984743412,
+          "limitation": "Partial proxy: harmony and lighting, not an absolute 0–5 reference.",
+          "components": {
+            "ColorHarmony": {
+              "spearman": 0.3983423002283259,
+              "clearPairCount": 3398,
+              "clearPairAccuracy": 0.6995291347851678
+            },
+            "Light": {
+              "spearman": 0.49608207802700016,
+              "clearPairCount": 3990,
+              "clearPairAccuracy": 0.7502506265664161
+            }
+          }
+        },
+        "expression": {
+          "spearman": 0.5031615545600646,
+          "clearPairCount": 4780,
+          "clearPairAccuracy": 0.7373430962343096,
+          "limitation": "Interesting content, not full expression, emotion or personal value.",
+          "components": {
+            "Content": {
+              "spearman": 0.5031615545600646,
+              "clearPairCount": 4780,
+              "clearPairAccuracy": 0.7373430962343096
+            }
+          }
+        }
+      },
+      "macroSpearman": 0.5143597155890068,
+      "dimensionEvidenceCount": 0,
+      "count": 120,
+      "allFiveEqualCount": 7
+    }
+  },
+  "unvalidatedDimensions": {
+    "technical": "DoF and MotionBlur rate aesthetic effects, not complete technical quality. Intentional blur can be positive.",
+    "moment": "No annotations for timing, gestures, expressions or presentation state."
+  },
+  "overallFinal": {
+    "count": 120,
+    "spearman": 0.7134231341910225,
+    "clearPairCount": 4151,
+    "clearPairTies": 88,
+    "clearPairAccuracy": 0.8675018067935437,
+    "topK": 24,
+    "topPrecision": 0.5729166666666666,
+    "highCount": 42,
+    "lowCount": 28,
+    "selectedCount": 38,
+    "highRecallAt4Stars": 0.6666666666666666,
+    "selectionPrecision": 0.7368421052631579,
+    "lowPromotionRate": 0.0,
+    "highDeletionCount": 0,
+    "gradeCounts": {
+      "-1": 0,
+      "1": 3,
+      "2": 34,
+      "3": 45,
+      "4": 38,
+      "5": 0
+    },
+    "coverage": 1.0,
+    "spearman95CI": [
+      0.5963729924665623,
+      0.7977355777256491
+    ]
+  },
+  "overallChecks": {
+    "coverage": true,
+    "spearman": true,
+    "clearPairAccuracy": true,
+    "topPrecision": false,
+    "highRecallAt4Stars": false,
+    "lowPromotionRate": true,
+    "highDeletionCount": true,
+    "finished": true
+  },
+  "warning": "Partial human attribute ranking proxies, not absolute accuracy of the five app dimensions. Model-written reasons are not human evidence.",
+  "labelSHA256": "053e545fbda9b5201fec93ad34b480ca094088b7c6b50e86ebbca8b59c89cd42",
+  "evaluatorSHA256": "2cc5a73ec0bd76eccf4d7a80b3a515182635aea4c3b1520bf83e8f08553689b8"
+}

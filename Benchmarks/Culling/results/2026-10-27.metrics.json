@@ -1,0 +1,116 @@
+{
+  "stages": {
+    "overview": {
+      "count": 120,
+      "spearman": 0.6558040985237608,
+      "clearPairCount": 4151,
+      "clearPairTies": 127,
+      "clearPairAccuracy": 0.8341363526860998,
+      "topK": 24,
+      "topPrecision": 0.4849537037037037,
+      "highCount": 42,
+      "lowCount": 28,
+      "selectedCount": 20,
+      "highRecallAt4Stars": 0.38095238095238093,
+      "selectionPrecision": 0.8,
+      "lowPromotionRate": 0.0,
+      "highDeletionCount": 0,
+      "gradeCounts": {
+        "-1": 0,
+        "1": 0,
+        "2": 49,
+        "3": 51,
+        "4": 20,
+        "5": 0
+      },
+      "coverage": 1.0,
+      "spearman95CI": [
+        0.5191360223066773,
+        0.7511129753678655
+      ]
+    },
+    "final": {
+      "count": 120,
+      "spearman": 0.6544533569359999,
+      "clearPairCount": 4151,
+      "clearPairTies": 134,
+      "clearPairAccuracy": 0.8328113707540352,
+      "topK": 24,
+      "topPrecision": 0.4849537037037037,
+      "highCount": 42,
+      "lowCount": 28,
+      "selectedCount": 20,
+      "highRecallAt4Stars": 0.38095238095238093,
+      "selectionPrecision": 0.8,
+      "lowPromotionRate": 0.0,
+      "highDeletionCount": 0,
+      "gradeCounts": {
+        "-1": 0,
+        "1": 0,
+        "2": 49,
+        "3": 51,
+        "4": 20,
+        "5": 0
+      },
+      "coverage": 1.0,
+      "spearman95CI": [
+        0.5168842629215388,
+        0.7526163932380552
+      ]
+    }
+  },
+  "checks": {
+    "coverage": true,
+    "spearman": true,
+    "clearPairAccuracy": true,
+    "topPrecision": false,
+    "highRecallAt4Stars": false,
+    "lowPromotionRate": true,
+    "highDeletionCount": true,
+    "finished": true
+  },
+  "passed": false,
+  "chanceReference": {
+    "clearPairAccuracy": 0.5,
+    "topPrecision": 0.2
+  },
+  "humanRankingTopOverlapReference": 0.9635416666666666,
+  "constant3StarReference": {
+    "count": 120,
+    "spearman": null,
+    "clearPairCount": 4151,
+    "clearPairTies": 4151,
+    "clearPairAccuracy": 0.5,
+    "topK": 24,
+    "topPrecision": 0.20000000000000004,
+    "highCount": 42,
+    "lowCount": 28,
+    "selectedCount": 0,
+    "highRecallAt4Stars": 0.0,
+    "selectionPrecision": null,
+    "lowPromotionRate": 0.0,
+    "highDeletionCount": 0,
+    "gradeCounts": {
+      "-1": 0,
+      "1": 0,
+      "2": 0,
+      "3": 120,
+      "4": 0,
+      "5": 0
+    }
+  },
+  "benchmark": "aadb-v1",
+  "model": "Qwen3.8-27B-oQ4e-mtp",
+  "engine": "culling-auto-v2",
+  "benchmarkSHA256": "c35414ac72f455d69626ca15d186ead9ac5f7c96cb9f517eb32249ed43fd1d3b",
+  "codeSHA256": "99fd5720cd9061561407c82e46414e08f8cdabd20a453ea1d981ace2944c6f2f",
+  "overviewSeconds": 359.647173166275,
+  "detailSeconds": 331.4746404886246,
+  "detailCount": 23,
+  "evaluatorSHA256": "8a919a75156dcc4325eb2fe02223a043f4cae7f49fd8ff4d59c3f456cf5d0ba5",
+  "detailTransitions": {
+    "upgraded": 0,
+    "downgraded": 0,
+    "meanScoreDelta": 4.260869565217392
+  }
+}

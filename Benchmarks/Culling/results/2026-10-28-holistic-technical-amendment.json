@@ -1,0 +1,19 @@
+{
+  "amendedAtUTC": "2026-10-28T03:22:36.760223+00:00",
+  "trigger": "The baseline native-detail reply cites a region outside the provided crop; one allowed singleton full-photo retry failed again. No h6 human-quality metrics or labels were inspected.",
+  "originalFreezeSHA256": "b23862a33086086e87fc161c607fb5afcfcaeb19c3fd79262602247493f4d0aa",
+  "originalFailurePredictionsSHA256": "4bac7cd7af17408e1c7084a033966ac27f4a65a69bf54b0510350ab2ad995ee9",
+  "originalRetryPredictionsSHA256": "37fa8b61cc872e72a31b8ec76c6a5fdb453b0c9a7135a799d52b4bc9aa673868",
+  "scope": "Apply identical narrow malformed-detail fallback to BOTH comparison arms. Preserve all previously valid scores/components, remove pending review, record inconclusive warning + manual review. No false detail confirmations. Network/auth/source failures continue to fail.",
+  "comparisonInterpretation": "The baseline remains the installed v6 aesthetic formula and prompt, with only this shared completion fix. It must be described as the current scoring rule plus the common technical fallback, not an unmodified installed-binary run.",
+  "unchanged": [
+    "all learned coefficients and preprocessing",
+    "all model prompts and parameters",
+    "recommendation threshold",
+    "all acceptance thresholds",
+    "h6 image list and human truth",
+    "current installed application and main production sources"
+  ],
+  "restart": "Freeze amended source and rerun BOTH complete arms once. Earlier failed/unfinished runs retained, not selected by score. The model-quality holdout is still blind, but the procedural amendment is disclosed.",
+  "parameterSHA256": "13b57b21d4911e0fcac2fd0c086d6bf91fcde22408ecf7fd1c68826a25813ee0"
+}

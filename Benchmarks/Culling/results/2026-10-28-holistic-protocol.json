@@ -1,0 +1,35 @@
+{
+  "createdAtUTC": "2026-10-28T02:19:57.619478+00:00",
+  "objective": "Improve both agreement with human overall ranking and recommendation precision; retain dimension explanations. Equal-mean constraint withdrawn by user. Current 0.3.12 stays until stable benefit is demonstrated.",
+  "development": "Prior 800 photos are known. Initial screen on h4 120; expand to h3 120 and h5 200 (440 total, with current TLE predictions) for leave-one-batch-out calibration and confirmation. Other known photos may supply extra development evidence, explicitly labeled.",
+  "test": "Remaining h6 200 are untouched for selection. Freeze final predictor, prompts, preprocessing, thresholds and code before running/evaluating h6. Never tune on h6. If h6 is consumed it cannot be reused as a new holdout.",
+  "candidates": [
+    "Independent holistic model judgement based on ordinary-viewer overall attractiveness; existing dimension evidence retained",
+    "Low-complexity supervised calibration/fusion of holistic judgement, Vision and existing dimensions, chosen using development out-of-fold predictions rather than training fit",
+    "Alternative overall rating-distribution prompt if direct scoring is weak; estimated distribution is a model output, not real human votes"
+  ],
+  "acceptance": {
+    "spearmanDeltaMinimum": 0.02,
+    "spearmanPaired95LowerAbove": 0,
+    "precisionAt40PercentDeltaMinimum": 0.03,
+    "precisionAt40PercentPaired95LowerAbove": 0,
+    "precisionAt20PercentPointNondecreasing": true,
+    "actualRecommendationPrecisionPointNondecreasing": true,
+    "actualHighRecallMaximumDrop": 0.02,
+    "lowPromotionPointNonincreasing": true,
+    "highDeletionCount": 0,
+    "completeCoverage": 1,
+    "repeat": "Second fresh full inference of both versions on the same h6. Both required primary point gains must persist, with auxiliary guards unchanged. Repeats are inference-repeatability evidence, not another independent image set."
+  },
+  "uncertainty": "5000 paired image-level bootstrap draws, fixed seed; ties treated fractionally; evaluate full data, not only extremes or successful outputs.",
+  "dataPolicy": "Public research benchmark only; configured loopback model, no model-service settings changed, no personal media/store access or production deployment before acceptance.",
+  "mainSourceSHA256": "4cdc44a5bf35c5e1358765e55eadabbc196047d4fdf90a4c6c27e82e746cbe16",
+  "developmentAdditions": [
+    {
+      "timeUTC": "2026-10-28T02:40:25.227472+00:00",
+      "method": "Frozen Apple Vision revision-2 feature prints (768-D), linear ridge predictor trained directly on human mean aesthetics; use nested leave-one-batch-out predictions for low-complexity fusion with existing model attributes. No visual test labels enter any fold training.",
+      "observedDevelopment": "Direct holistic prompt .61968 and opinion-distribution prompt .59461 on h4 vs current .75197; existing-score refitting no consistent gain. 800-image visual predictor + current signals improves all three paired development cohorts; 440-photo rho .71014 to .74875 and P40 .62386 to .66477. These are selected development results, not adoption evidence.",
+      "trainingExpansion": "Download official original-resolution training archive linked by author README, only trainNameList membership, exclude all test IDs and duplicate file hashes. Images remain research data and are not shipped; learned numeric coefficients may be evaluated as a local candidate."
+    }
+  ]
+}

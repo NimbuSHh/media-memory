@@ -21,6 +21,7 @@ trap cleanup_build_directory EXIT
     "$cache_directory/security"
 swift_arguments=(
     --disable-sandbox
+    -debug-info-format none
     --scratch-path "$build_directory"
     --cache-path "$cache_directory/cache"
     --config-path "$cache_directory/config"

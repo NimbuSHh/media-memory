@@ -1,0 +1,279 @@
+{
+  "schemaVersion": 1,
+  "benchmark": "aadb-holdout-v6",
+  "evaluationRole": "holdout",
+  "sampleCount": 200,
+  "thresholds": {
+    "humanHigh": 0.65,
+    "humanLow": 0.35,
+    "minSpearmanDelta": 0.02,
+    "minPrecision40Delta": 0.03,
+    "maxRecallDrop": 0.02
+  },
+  "metricDefinitions": {
+    "precisionAt20Percent": "Human mean >= humanHigh among the highest-scoring ceil(N*0.20) photographs; boundary ties have fractional membership.",
+    "precisionAt40Percent": "Human mean >= humanHigh among the highest-scoring ceil(N*0.40) photographs; boundary ties have fractional membership.",
+    "selectionPrecision": "Human-good fraction among actual grade >= 4 recommendations; undefined when none are recommended.",
+    "lowPromotionRate": "Fraction of human mean <= humanLow assigned grade >= 4; undefined when no human-low photographs exist."
+  },
+  "bootstrap": {
+    "repetitions": 5000,
+    "seed": 20261028,
+    "unit": "photograph",
+    "pairing": "The same resampled photograph indices are used for before and after.",
+    "interval": "Two-sided 95% percentile interval; undefined resamples excluded and valid counts reported; confidence gates require >=95% valid samples.",
+    "limitations": "Image-level resampling assumes independent images; photographer/scene clusters and human-rater uncertainty are not modeled. Repeated inference on the same images is not independent sample validation."
+  },
+  "primary": {
+    "beforeProvenance": {
+      "benchmarkSHA256": "1e80cfaa9e9a4fb91c320ea695e46760c06fe4f87b5daa7495c30ea16094d5e6",
+      "modelID": "Qwen3.8-27B-oQ4e-mtp",
+      "engineVersion": "culling-auto-v6-neutral-detail-fallback",
+      "codeSHA256": "8f911207dbdd1ceb35e8fc8926c9ff7561149d0e749794b38065aa99237b3f32",
+      "startedAt": 814850871.372881,
+      "finishedAt": 814851473.113346,
+      "evaluationMode": "full-production-inference"
+    },
+    "afterProvenance": {
+      "benchmarkSHA256": "1e80cfaa9e9a4fb91c320ea695e46760c06fe4f87b5daa7495c30ea16094d5e6",
+      "modelID": "Qwen3.8-27B-oQ4e-mtp",
+      "engineVersion": "culling-auto-v7",
+      "codeSHA256": "bc9b3e93b7d772ca3e7f625d7f271d3f7b8975f36c8dce5587410234d2130cfd",
+      "startedAt": 814851474.416274,
+      "finishedAt": 814852093.666852,
+      "evaluationMode": "full-production-inference"
+    },
+    "before": {
+      "count": 200,
+      "completedCount": 200,
+      "coverage": 1.0,
+      "finished": true,
+      "incompleteRows": [],
+      "scoringVersion": "equal-mean-photo-tle-v1",
+      "scoreMaximum": 5,
+      "spearman": 0.6722678026077415,
+      "precisionAt20Percent": 0.7285714285714285,
+      "precisionAt40Percent": 0.54375,
+      "selectionPrecision": 0.5443037974683544,
+      "highRecallAt4Stars": 0.6417910447761194,
+      "selectedCount": 79.0,
+      "lowPromotionRate": 0.11764705882352941,
+      "highDeletionCount": 0.0
+    },
+    "after": {
+      "count": 200,
+      "completedCount": 200,
+      "coverage": 1.0,
+      "finished": true,
+      "incompleteRows": [],
+      "scoringVersion": "learned-photo-aesthetics-v1",
+      "scoreMaximum": 5,
+      "spearman": 0.7632532145037965,
+      "precisionAt20Percent": 0.8,
+      "precisionAt40Percent": 0.625,
+      "selectionPrecision": 0.6097560975609756,
+      "highRecallAt4Stars": 0.746268656716418,
+      "selectedCount": 82.0,
+      "lowPromotionRate": 0.09803921568627451,
+      "highDeletionCount": 0.0
+    },
+    "delta": {
+      "spearman": 0.09098541189605491,
+      "precisionAt20Percent": 0.07142857142857151,
+      "precisionAt40Percent": 0.08125000000000004,
+      "selectionPrecision": 0.06545230009262115,
+      "highRecallAt4Stars": 0.10447761194029859,
+      "selectedCount": 3.0,
+      "lowPromotionRate": -0.0196078431372549,
+      "highDeletionCount": 0.0
+    },
+    "pairedDelta95CI": {
+      "spearman": [
+        0.056446861079333555,
+        0.130024065924266
+      ],
+      "precisionAt20Percent": [
+        0.0,
+        0.21500000000000008
+      ],
+      "precisionAt40Percent": [
+        0.034375000000000044,
+        0.1386426767676767
+      ],
+      "selectionPrecision": [
+        0.020391989709152743,
+        0.11611564205050108
+      ],
+      "highRecallAt4Stars": [
+        0.03797468354430378,
+        0.18461538461538463
+      ],
+      "selectedCount": [
+        -4.0,
+        11.0
+      ],
+      "lowPromotionRate": [
+        -0.06382978723404256,
+        0.0
+      ],
+      "highDeletionCount": [
+        0.0,
+        0.0
+      ]
+    },
+    "validBootstrapSamples": {
+      "spearman": 5000,
+      "precisionAt20Percent": 5000,
+      "precisionAt40Percent": 5000,
+      "selectionPrecision": 5000,
+      "highRecallAt4Stars": 5000,
+      "selectedCount": 5000,
+      "lowPromotionRate": 5000,
+      "highDeletionCount": 5000
+    },
+    "pointChecks": {
+      "complete": true,
+      "spearmanImprovement": true,
+      "precision40Improvement": true,
+      "precision20NoRegression": true,
+      "selectionPrecisionNoRegression": true,
+      "recallWithinTolerance": true,
+      "lowPromotionNoIncrease": true,
+      "noHighDeletion": true
+    },
+    "pointPassed": true
+  },
+  "replicate": {
+    "beforeProvenance": {
+      "benchmarkSHA256": "1e80cfaa9e9a4fb91c320ea695e46760c06fe4f87b5daa7495c30ea16094d5e6",
+      "modelID": "Qwen3.8-27B-oQ4e-mtp",
+      "engineVersion": "culling-auto-v6-neutral-detail-fallback",
+      "codeSHA256": "8f911207dbdd1ceb35e8fc8926c9ff7561149d0e749794b38065aa99237b3f32",
+      "startedAt": 814852154.772194,
+      "finishedAt": 814852759.498595,
+      "evaluationMode": "full-production-inference"
+    },
+    "afterProvenance": {
+      "benchmarkSHA256": "1e80cfaa9e9a4fb91c320ea695e46760c06fe4f87b5daa7495c30ea16094d5e6",
+      "modelID": "Qwen3.8-27B-oQ4e-mtp",
+      "engineVersion": "culling-auto-v7",
+      "codeSHA256": "bc9b3e93b7d772ca3e7f625d7f271d3f7b8975f36c8dce5587410234d2130cfd",
+      "startedAt": 814852760.826046,
+      "finishedAt": 814853379.869578,
+      "evaluationMode": "full-production-inference"
+    },
+    "before": {
+      "count": 200,
+      "completedCount": 200,
+      "coverage": 1.0,
+      "finished": true,
+      "incompleteRows": [],
+      "scoringVersion": "equal-mean-photo-tle-v1",
+      "scoreMaximum": 5,
+      "spearman": 0.6780887111342838,
+      "precisionAt20Percent": 0.75,
+      "precisionAt40Percent": 0.54375,
+      "selectionPrecision": 0.5443037974683544,
+      "highRecallAt4Stars": 0.6417910447761194,
+      "selectedCount": 79.0,
+      "lowPromotionRate": 0.11764705882352941,
+      "highDeletionCount": 0.0
+    },
+    "after": {
+      "count": 200,
+      "completedCount": 200,
+      "coverage": 1.0,
+      "finished": true,
+      "incompleteRows": [],
+      "scoringVersion": "learned-photo-aesthetics-v1",
+      "scoreMaximum": 5,
+      "spearman": 0.7606095183300008,
+      "precisionAt20Percent": 0.8125,
+      "precisionAt40Percent": 0.6125,
+      "selectionPrecision": 0.6049382716049383,
+      "highRecallAt4Stars": 0.7313432835820896,
+      "selectedCount": 81.0,
+      "lowPromotionRate": 0.09803921568627451,
+      "highDeletionCount": 0.0
+    },
+    "delta": {
+      "spearman": 0.08252080719571697,
+      "precisionAt20Percent": 0.0625,
+      "precisionAt40Percent": 0.06875000000000009,
+      "selectionPrecision": 0.06063447413658385,
+      "highRecallAt4Stars": 0.08955223880597019,
+      "selectedCount": 2.0,
+      "lowPromotionRate": -0.0196078431372549,
+      "highDeletionCount": 0.0
+    },
+    "pairedDelta95CI": {
+      "spearman": [
+        0.04984906671633303,
+        0.11873550428212071
+      ],
+      "precisionAt20Percent": [
+        -0.009999999999999901,
+        0.18126420454545425
+      ],
+      "precisionAt40Percent": [
+        0.025000000000000022,
+        0.125
+      ],
+      "selectionPrecision": [
+        0.016203275511473623,
+        0.1098917748917748
+      ],
+      "highRecallAt4Stars": [
+        0.02941176470588236,
+        0.1643835616438356
+      ],
+      "selectedCount": [
+        -5.0,
+        10.0
+      ],
+      "lowPromotionRate": [
+        -0.06382978723404256,
+        0.0
+      ],
+      "highDeletionCount": [
+        0.0,
+        0.0
+      ]
+    },
+    "validBootstrapSamples": {
+      "spearman": 5000,
+      "precisionAt20Percent": 5000,
+      "precisionAt40Percent": 5000,
+      "selectionPrecision": 5000,
+      "highRecallAt4Stars": 5000,
+      "selectedCount": 5000,
+      "lowPromotionRate": 5000,
+      "highDeletionCount": 5000
+    },
+    "pointChecks": {
+      "complete": true,
+      "spearmanImprovement": true,
+      "precision40Improvement": true,
+      "precision20NoRegression": true,
+      "selectionPrecisionNoRegression": true,
+      "recallWithinTolerance": true,
+      "lowPromotionNoIncrease": true,
+      "noHighDeletion": true
+    },
+    "pointPassed": true
+  },
+  "adoptionChecks": {
+    "primaryPointConditions": true,
+    "primarySpearman95LowerPositive": true,
+    "primaryPrecision40_95LowerPositive": true,
+    "replicatePresent": true,
+    "replicatePointConditions": true
+  },
+  "primaryPassed": true,
+  "adopt": true,
+  "decisionScope": "Statistical gate only. Valid frozen holdout provenance, source/formula checks, compatibility and product verification remain required before replacement.",
+  "frozenCandidateVerified": true,
+  "freezeSHA256": "aad4faf1c252e8a4f940416746c7c10048910ceebf318e3f58c222cd66e2aa7a",
+  "evaluatedAtUTC": "2026-10-28T04:09:48.530973+00:00",
+  "evaluatorSHA256": "f0cdd1b8d49256e57c4f36953f7142c1132f9e385527d399a54b06521f725aca"
+}

@@ -1,0 +1,129 @@
+{
+  "benchmark": "aadb-holdout-v4",
+  "model": "Qwen3.8-27B-oQ4e-mtp",
+  "sampleCount": 120,
+  "beforeEngine": "culling-auto-v5",
+  "afterEngine": "culling-redesign-tle-three-v1",
+  "beforeCodeSHA256": "6119b0f84f519dc012662bb00dda2cef8d9021b9134771d447462749dfd3f321",
+  "afterCodeSHA256": "75104a75c474c8e2b830c1263e4b22e398864611465f36e8fa7c1d8def8fd088",
+  "benchmarkSHA256": "dacc8bfe93470a2194bb3b4cfb0e481ba27e33ad019c2f0332375a519fcfd173",
+  "before": {
+    "count": 120,
+    "spearman": 0.7296841205881748,
+    "clearPairCount": 3976,
+    "clearPairTies": 33,
+    "clearPairAccuracy": 0.8771378269617707,
+    "topK": 24,
+    "topPrecision": 0.5833333333333334,
+    "highCount": 38,
+    "lowCount": 33,
+    "selectedCount": 44,
+    "highRecallAt4Stars": 0.7631578947368421,
+    "selectionPrecision": 0.6590909090909091,
+    "lowPromotionRate": 0.09090909090909091,
+    "highDeletionCount": 0,
+    "gradeCounts": {
+      "-1": 0,
+      "1": 0,
+      "2": 9,
+      "3": 67,
+      "4": 44,
+      "5": 0
+    },
+    "coverage": 1.0,
+    "spearman95CI": [
+      0.627407836071693,
+      0.8066258438466425
+    ]
+  },
+  "beforeEvaluationMode": "full-production-inference",
+  "afterEvaluationMode": "full-production-inference",
+  "after": {
+    "count": 120,
+    "spearman": 0.75196935857774,
+    "clearPairCount": 3976,
+    "clearPairTies": 41,
+    "clearPairAccuracy": 0.8939889336016097,
+    "topK": 24,
+    "topPrecision": 0.5902777777777778,
+    "highCount": 38,
+    "lowCount": 33,
+    "selectedCount": 44,
+    "highRecallAt4Stars": 0.7631578947368421,
+    "selectionPrecision": 0.6590909090909091,
+    "lowPromotionRate": 0.09090909090909091,
+    "highDeletionCount": 0,
+    "gradeCounts": {
+      "-1": 0,
+      "1": 1,
+      "2": 8,
+      "3": 67,
+      "4": 44,
+      "5": 0
+    },
+    "coverage": 1.0,
+    "spearman95CI": [
+      0.6616812804461413,
+      0.8189994456831416
+    ]
+  },
+  "afterChecks": {
+    "coverage": true,
+    "spearman": true,
+    "clearPairAccuracy": true,
+    "topPrecision": false,
+    "highRecallAt4Stars": true,
+    "lowPromotionRate": true,
+    "highDeletionCount": true,
+    "finished": true
+  },
+  "afterPassed": false,
+  "pairedDelta95CI": {
+    "spearman": [
+      -0.025211384250739655,
+      0.06647107744682146
+    ],
+    "highRecallAt4Stars": [
+      -0.09756097560975607,
+      0.10256410256410253
+    ],
+    "selectionPrecision": [
+      -0.0896341463414635,
+      0.0904977375565611
+    ],
+    "lowPromotionRate": [
+      0.0,
+      0.0
+    ],
+    "topPrecision": [
+      -0.08333333333333337,
+      0.15416666666666656
+    ]
+  },
+  "transitions": {
+    "highRecovered": [
+      "farm1_341_20000653889_ded19bf26d_b.jpg",
+      "farm1_415_20143829788_68ab538b16_b.jpg"
+    ],
+    "highLost": [
+      "farm1_267_20177553666_806379245b_b.jpg",
+      "farm1_293_19444078323_3ccd4762d1_b.jpg"
+    ],
+    "lowNewlyPromoted": [],
+    "lowNoLongerPromoted": [],
+    "middleNewlySelected": [
+      "farm1_339_19947470570_b169f88724_b.jpg",
+      "farm1_381_20176425505_24892d3ce0_b.jpg",
+      "farm1_350_20253531746_21c97a68e5_b.jpg",
+      "farm1_395_19996369251_f2bc824d0f_b.jpg"
+    ],
+    "middleNoLongerSelected": [
+      "farm1_259_20256606222_f02b439106_b.jpg",
+      "farm1_351_20093609982_2ac03ea71f_b.jpg",
+      "farm1_284_20253382542_409cef2bb2_b.jpg",
+      "farm1_274_20208432491_116b4d9b93_b.jpg"
+    ]
+  },
+  "bootstrap": "1000 paired image-level samples, seed 20261027; not independent photo-pair trials",
+  "comparisonSHA256": "7dcb541b0dd9591319d133b261a7ca9b69110aa2b7b65c43ab45dc6395272a26"
+}

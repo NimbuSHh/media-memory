@@ -1,0 +1,43 @@
+{
+  "atUTC": "2026-10-28T04:00:31.662522+00:00",
+  "removedRegenerableOwnFiles": [
+    {
+      "path": "features/training-images",
+      "logicalBytes": 1863874822
+    },
+    {
+      "path": "features/images",
+      "logicalBytes": 175946442
+    },
+    {
+      "path": "experiment/workspace/.build",
+      "logicalBytes": 215558430
+    },
+    {
+      "path": "baseline/workspace/.build",
+      "logicalBytes": 215600949
+    },
+    {
+      "path": "candidate/workspace/.build",
+      "logicalBytes": 435054496
+    },
+    {
+      "path": "__pycache__",
+      "logicalBytes": 45408
+    },
+    {
+      "path": "validation-baseline/workspace/.build",
+      "logicalBytes": 215760118
+    },
+    {
+      "path": "validation-candidate/workspace/.build/PackagingCache",
+      "logicalBytes": 724170
+    },
+    {
+      "path": "validation-candidate/workspace/.build/DMG-Staging",
+      "logicalBytes": 8303464
+    }
+  ],
+  "preserved": "Original archives, extracted feature vectors, manifests, source snapshots, model parameters, run results, current replication builds and image inputs.",
+  "finishedAtUTC": "2026-10-28T04:12:24.623512+00:00"
+}

@@ -784,3 +784,20 @@ SQLite FTS 索引 ASR、OCR 原文和 Qwen 描述中的可观察画面内容，�
 - 两项真实模型集成测试已在本次发布验收中显式重跑并通过；它们仍默认关闭，避免普通测试意外加载大模型。
 - Release `.app` 已在代表性既有数据库快照上完成窗口检查：后台状态存在时设置页仍可打开，连续切换视频后详情保持在最后一次选择；测试启动的应用和 Worker 已全部退出。
 - 普通 macOS 权限下的真实模型测试已成功读取当时存于钥匙串的凭据（该快照期早于 D-023；现在凭据读取自 `model-credentials.json`）；文档截图副本使用隔离数据根并显式禁用凭据存储，未读取用户资源库或密钥。
+
+## 17. 选片扩展（2026-10-26）
+
+0.2.0 增加独立 `CullingStore`，将显式成员批次、全局人工评级、批次审阅、可用区间、草稿和本机参考存入 `culling.sqlite`，不改动既有媒体 schema 11，也不建立指向媒体/片段表的级联外键。0.2.1 的 `CullingSourceCatalog` 在独立 JSON 中持久化直接打开的来源书签和素材记录，不调用任何识别队列；已有媒体库入口仍经 AppModel 当前媒体根授权。两种来源投影合并后同步到选片存储，显示快照本身不能授权读取。`CullingMediaInspector` 负责限额、取消、读取前后指纹和实际像素/帧时间验证；App 的 `CullingViewModel` 处理批次、异步预览、原子人工操作与恢复。
+
+全局人工修订与源指纹决定审阅是否有效；可用性单独记录。撤销使用操作字段补丁与预期修订 guard。0.3.0 的 `CullingAutoAnalyzer` 用像素证据、Vision 与已配置的本机视觉模型生成结构化六档建议、问题、置信度和视频画面候选区间。自动结果独立保存，effective grade 优先采用当前源的人工覆盖，否则使用当前自动建议；显式人工清空与恢复自动分开。审阅绑定所使用的 AI 修订，手动评级不受后到 AI 报告覆盖。队列随导入/打开旧批次启动，串行、可取消和恢复；模型错误显式暂停。网络限定回环并禁用代理及重定向。`appendAssets` 只追加新成员，保留旧审阅与视图；确有新增才撤销批次完成标记。`CullingExporter` 仅导出明确选择的原文件与清单，按来源分目录，完整哈希校验，成功后发布新的结果目录。详细交互、审核及验收边界见[选片方案](culling-design.md)。
+
+0.3.1 选片改为有界成组初评：`CullingPhotoBatchAnalyzer` 每次最多8张768px总览，坏源/坏行逐项隔离，回传后重核源指纹；五维半分刻度由 `CullingScoring` 固定加权并统一星级。首轮结束再处理疑点和优选照片的原尺寸证据，显式细节队列优先且持久化。完整解码和 Vision 不再阻塞每张首轮评分；仅缓存独立位图并限制48 MiB/8项。取消后只读刷新已提交结果，代际校验阻止旧批次回调污染新队列。旧报告兼容，人工覆盖与撤销契约保持不变。
+
+0.3.11选片评分改为统一五分制：`CullingScoring`等权平均可见子分、总分保留两位小数，星级按显示总分四舍五入。照片整体观感是第六项；缺失时按五项平均。`CullingAutoReport`保存`scoringVersion`和`overallScore`，读取旧报告时生成保留来源的计算视图，原始数据库内容不因读取被覆盖；新版本建议令旧自动确认失效，人工覆盖不受影响。详情、卡片、排序、技术复核和schemaVersion 3导出遵循同一规则，旧百分制报告不混入新排名。
+
+0.3.12增加照片评分版本`equal-mean-photo-tle-v1`：模型保留T/C/L/M/E细分观察，存储和展示T/L/E三项，另加`overallScore`，总分等权平均。`CullingScoring`按版本验证维度数量与标签，先用整数十分位求和再舍入总分；旧五维报告不重解释，视频仍用旧五维版本。新引擎`culling-auto-v6`将旧照片结果标为之前的评分。详情公式、卡片、技术复核、存储和导出读取同一评分版本；手动决定保持独立。
+
+0.3.13增加照片评分版本`learned-photo-aesthetics-v1`与引擎`culling-auto-v7`。`CullingLearnedScoring`读取打包的固定回归系数，使用Vision feature-print revision 2（EXIF校正、最长边768、sRGB、scaleFit）生成整体审美预测。`CullingAutoReport.learnedAesthetic`保存预测值与模型版本；T/L/E仍作为解释，综合分由其与原始Vision信号、学习预测共同校准。存储层按版本验证来源、维度、总分与星级，不把旧报告补成新预测。整体预测失败保留显式旧平均版本并提示复核；技术复核保留非技术分和两种视觉信号，按原报告版本重算。模型返回无效细节证据时保留原分并标为未能核实，网络或权限错误仍按服务失败处理。JSON/CSV导出继续使用schemaVersion 3，在完整自动报告中带出可选`learnedAesthetic`。
+
+
+0.4.0 在选片独立库迁移到 schema 2 前使用 `sqlite3_backup` 验证一致性备份，不涉及媒体索引 schema。新增 `CullingGrouping`/固定分区、`CullingSelectionPolicy`/批次人工决定、`CullingComparisonRun`/单步状态机与 `CullingComparisonService`。比较调用共享既有 VLM gate，派发前事务扣账，响应通过 generation/源/约束校验后提交；analysisEpoch 隔离重分析旧写回。后台批次额度与主动组额度分开持久化。`CullingSelectionViewModel` 接入三个入口、比较、恢复和冻结导出，批次列表只读摘要；schema 4 清单保留完整旧评分字段并增加 snapshot/selection。个人偏好存储与人工成果分开，默认关闭。具体合同与验证范围见[比较辅助选片方案](culling-comparative-scoring.md)。

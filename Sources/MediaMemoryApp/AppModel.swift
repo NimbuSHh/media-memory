@@ -181,6 +181,9 @@ final class AppModel: ObservableObject {
     )
     @Published var isSettingsPresented = false
     @Published var isAgentIntegrationPresented = false
+    @Published var isCullingPresented = false {
+        didSet { if isCullingPresented { player?.pause() } }
+    }
     @Published private(set) var isScanning = false
     @Published private(set) var isIndexing = false
     @Published private(set) var isSearching = false
@@ -1442,6 +1445,20 @@ final class AppModel: ObservableObject {
         return try await authorizeLibrary(root)
     }
 
+    /// A saved culling snapshot is not an authorization grant. Only an asset in
+    /// the current library may obtain source access, through its current root.
+    func authorizedCullingSource(assetID: String) async throws -> (MediaAssetRecord, URL) {
+        guard let asset = assets.first(where: { $0.id == assetID }),
+              asset.status == .ready else { throw AppLifecycleError.libraryRootUnavailable }
+        _ = try await authorizeLibrary(for: asset)
+        guard let current = assets.first(where: { $0.id == assetID }),
+              current.fingerprint == asset.fingerprint,
+              current.standardizedPath == asset.standardizedPath else {
+            throw AppLifecycleError.libraryRootUnavailable
+        }
+        return (current, URL(fileURLWithPath: current.standardizedPath, isDirectory: false))
+    }
+
     private func authorizeLibrary(_ root: LibraryRootRecord) async throws -> SecurityScopedLibrary {
         if let existing = scopedLibraries[root.id] { return existing }
         do {
@@ -1478,10 +1495,7 @@ final class AppModel: ObservableObject {
     }
 
     private func persistSettings(_ draft: ModelSettingsDraft) async {
-        isBackgroundControlBarrierActive = true
         defer {
-            isBackgroundControlBarrierActive = false
-            startIndexing()
             isSavingSettings = false
             settingsSaveTask = nil
         }
@@ -1495,6 +1509,38 @@ final class AppModel: ObservableObject {
             guard let database, let searchDatabase, let workRoot,
                   let previousConfiguration = configuration else { return }
             guard let sourceCache else { return }
+            if newConfiguration.description != previousConfiguration.description,
+               modelTestState(for: .description).phase != .passed {
+                let signature = modelTestSignature(for: .description, draft: draft)
+                modelTestStates[.description] = ModelTestState(
+                    phase: .testing, message: "切换前正在验证单图和视频关键帧…", draftSignature: signature
+                )
+                do {
+                    let report = try await ModelCapabilityTester.test(
+                        role: .description, configuration: newConfiguration,
+                        credentials: newCredentials, workRoot: workRoot
+                    )
+                    modelTestStates[.description] = ModelTestState(
+                        phase: .passed, message: report.detail, draftSignature: signature
+                    )
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    let detail = Self.sanitizedModelTestError(error, credentials: newCredentials)
+                    modelTestStates[.description] = ModelTestState(
+                        phase: .failed, message: detail, draftSignature: signature
+                    )
+                    settingsCredentialWarning = "新画面描述服务验证失败，继续使用当前配置。\n\(detail)"
+                    postTransientNotice("画面描述模型未切换")
+                    return
+                }
+            }
+            try Task.checkCancellation()
+            isBackgroundControlBarrierActive = true
+            defer {
+                isBackgroundControlBarrierActive = false
+                startIndexing()
+            }
             let interruptedMaintenance = maintenanceTask
             interruptedMaintenance?.cancel()
             maintenanceTask = nil

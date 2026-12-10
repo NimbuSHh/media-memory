@@ -43,6 +43,10 @@ let package = Package(
             name: "MediaMemoryCoreTests",
             dependencies: ["MediaMemoryCore"]
         ),
+        .testTarget(
+            name: "MediaMemoryAppTests",
+            dependencies: ["MediaMemoryApp", "MediaMemoryCore"]
+        ),
         .target(
             name: "MediaMemoryMCPServer",
             dependencies: ["MediaMemoryCore"]

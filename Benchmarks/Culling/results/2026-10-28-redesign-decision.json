@@ -1,0 +1,33 @@
+{
+  "decidedAtUTC": "2026-10-27T17:16:10.827549+00:00",
+  "freezeSHA256": "78aa46ed211c986ed8af5166633d1aead10e75f047dbb0359cbc05ccfb82ce16",
+  "comparisonSHA256": "d573096bd6eb705ffe613011be5004eb2f3a28f15af576ce33ad4ebc264179d7",
+  "candidateCodeSHA256": "c0ab2ccd98d86e6053b5900230034767684d4e4626d71860764b46d791f78c55",
+  "adopt": true,
+  "primary": "Spearman on the previously unseen 200 photographs",
+  "baselineSpearman": 0.7182083299740658,
+  "candidateSpearman": 0.722743251593481,
+  "delta": 0.004534921619415155,
+  "pairedDelta95CI": [
+    -0.028366889413400043,
+    0.04115222706673238
+  ],
+  "intervalEntirelyPositive": false,
+  "integrityChecksPassed": true,
+  "baselineFirstPassComplete": 200,
+  "candidateFirstPassComplete": 200,
+  "retryCount": 0,
+  "historicalAuxiliaryGates": {
+    "coverage": true,
+    "spearman": true,
+    "clearPairAccuracy": true,
+    "topPrecision": true,
+    "highRecallAt4Stars": true,
+    "lowPromotionRate": true,
+    "highDeletionCount": true,
+    "finished": true
+  },
+  "interpretation": "Apply the pre-frozen primary ordering rule. Confidence interval and auxiliary regressions remain part of the evidence; this is not proof of universally better scoring or individual-dimension accuracy.",
+  "productDeployment": "Installed 0.3.12 (23); see deployment.json for artifact and source verification.",
+  "deploymentVerifiedAtUTC": "2026-10-27T17:19:24.813914+00:00"
+}

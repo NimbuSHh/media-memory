@@ -1,0 +1,27 @@
+{
+  "createdAtUTC": "2026-10-27T16:09:25.279542+00:00",
+  "goal": "Maximize Spearman correlation of total scores with human overall aesthetics. Other quality/selection metrics are reported as tradeoffs, not substituted objectives.",
+  "constraints": "Every visible sub-score and total 0..5. Total is their arithmetic mean rounded to two decimals. No hidden weights, fitted rescaling of total, target-label leakage, or fabricated dimension truth.",
+  "rethink": "T=technical presentation; F=visual form (composition and light/color as one integrated perceptual factor); S=subject/content appeal (including pose/moment/emotion). Direct 0..5 sub-scores in one-decimal steps. Existing independent overall image signal remains visible, same scale.",
+  "methods": [
+    "One joint model assessment of T/F/S",
+    "Three independent model assessments, one per dimension, to test halo/correlation effects"
+  ],
+  "development": "All prior 600 photos are known. Start with the previous h4 120 photos whose current-v5 baseline is available, then validate shortlisted designs on other known samples. h4 is now explicitly development, not independent evidence.",
+  "test": "New h5 200 photos excluded all prior IDs/hashes. Remain blind until final source/rule freeze. Preserve the other unseen official test photographs for any later genuinely new validation.",
+  "selection": "Spearman primary. Seek reproducible development gain across sets; report uncertainty and all auxiliary metrics. Do not choose against the user priority merely because precision/recall or top20 move differently. Full completion and valid arithmetic required; deletion still requires separate severe evidence.",
+  "testDiscipline": "No tuning on final h5 results. If another iteration is needed, h5 becomes development and a new untouched test must be reserved.",
+  "dataPolicy": "Public benchmark images only, local configured model; no production-store writes or model-service changes. No candidate limits inherited from the rejected prior experiment.",
+  "additionalDevelopmentCandidate": {
+    "name": "evidence-three",
+    "method": "Retain Chinese everyday-viewing anchors, combine composition+light/color into F and moment+expression into S, generate concrete evidence before direct one-decimal 0..5 ratings. Exact tenths sum before mean rounding prevents binary tie errors.",
+    "reason": "Joint English broad-factor ratings lowered h4 development rho; independent passes omit required technical-review flags, so incomplete runs are not quality evidence.",
+    "createdAt": "2026-10-27T16:30:34.525197+00:00"
+  },
+  "additionalTLECandidate": {
+    "rationale": "T/L/E + V improves development rank correlation on each of three known sets. Composition and moment overlap with expression and are auxiliary observations rather than additional visible scoring factors.",
+    "method": "Keep the deployed five-observation rubric and evidence-first ordering, describe the new visible scoring contract explicitly, expose T/L/E in half-point 0..5 units plus independent V and take exact arithmetic mean. C and M are not stored or displayed as scored components.",
+    "diagnostic": "factor-combination-diagnostic.json",
+    "caution": "Selection used known labels. Only prospective frozen new photographs can support improvement; full inference must test any prompt effect."
+  }
+}

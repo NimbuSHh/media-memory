@@ -1,0 +1,9 @@
+{
+  "mainSourceSHA256": "4cdc44a5bf35c5e1358765e55eadabbc196047d4fdf90a4c6c27e82e746cbe16",
+  "mainSourceMatchesStart": true,
+  "installedVersion": "0.3.12",
+  "installedBuild": "23",
+  "installedSignatureValid": true,
+  "installedBinarySHA256": "86acf182a2e195c3250d31bbd886dc723039618a49a14cf482f2f089d2dda48a",
+  "signatureVerificationContext": "Normal system permissions; restricted execution could not access certificate trust."
+}

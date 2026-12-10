@@ -1,0 +1,29 @@
+{
+  "decidedAtUTC": "2026-10-27T14:07:08.400280+00:00",
+  "accepted": false,
+  "checks": {
+    "complete": true,
+    "spearmanGainAtLeast0.01": false,
+    "clearPairDropAtMost0.05": true,
+    "top20DropAtMost0.05": false,
+    "precisionDropAtMost0.03": false,
+    "recallDropAtMost0.05": false,
+    "lowPromotionAtMost0.10": true,
+    "noHighDeletion": true
+  },
+  "productionCodeSHA256": "6119b0f84f519dc012662bb00dda2cef8d9021b9134771d447462749dfd3f321",
+  "unchangedFrom0311Delivery": true,
+  "installedVersion": "0.3.11",
+  "installedBuild": "22",
+  "productSourcesModified": false,
+  "newApplicationInstalled": false,
+  "independentPhotos": 120,
+  "baselineComplete": 120,
+  "candidateComplete": 120,
+  "swiftPassed": 169,
+  "swiftSkipped": 7,
+  "pythonPassed": 15,
+  "developmentReferencePhotosVerified": 120,
+  "candidateCodeSHA256": "da8d87f092fa3219542d49cef61a32e75dc4033e8144ece8d2888a79679004a2",
+  "comparison": "2026-10-27-joint-holdout-v4.comparison.json"
+}

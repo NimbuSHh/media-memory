@@ -1,0 +1,14 @@
+{
+  "frozenAtUTC": "2026-10-27T13:46:40.570950+00:00",
+  "candidate": "C dimension anchors and supporting evidence, with photo mean of technical/composition/lightColor/expression/overall",
+  "codeSHA256": "da8d87f092fa3219542d49cef61a32e75dc4033e8144ece8d2888a79679004a2",
+  "scoringVersion": "equal-mean-photo-four-v1",
+  "engineVersion": "culling-auto-v6",
+  "sourceRubricMatchesConfirmation": true,
+  "formula": "round(sum(all visible stored dimensions + available overall)/count,2); photos four dimensions plus overall, videos unchanged five",
+  "wireCompatibility": "Model still evaluates five independent observations; moment is not stored or displayed as a scored component for new photo reports. No score is changed to fit an intended total.",
+  "blindBenchmarkSHA256": "dacc8bfe93470a2194bb3b4cfb0e481ba27e33ad019c2f0332375a519fcfd173",
+  "blindQualityViewed": false,
+  "comparisonAcceptance": "100% complete both runs; Spearman improvement >=0.01; clear-pair/top20 decline <=0.05; precision decline <=0.03; recall decline <=0.05; low-promotion<=0.10; no high deletion. Report all original absolute quality gates separately even if not met. Paired bootstrap CI required; no post-test tuning.",
+  "validationScope": "Original held-out sample from same AADB dataset, not global optimum or independent population/photographer guarantee."
+}

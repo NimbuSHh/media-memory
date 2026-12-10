@@ -15,20 +15,36 @@ struct ContentView: View {
     @State private var pendingAssetRemoval: MediaAssetRecord?
     @State private var selectedSegmentID: String?
     @StateObject private var windowInputMonitor = WindowInputMonitor()
+    @StateObject private var culling = CullingViewModel()
     @FocusState private var focusedField: FocusedField?
 
     var body: some View {
-        NavigationSplitView {
-            sidebar
-        } content: {
-            searchAndAssets
-        } detail: {
-            assetDetail
+        Group {
+            if model.isCullingPresented {
+                CullingWorkspace(model: culling, app: model)
+            } else {
+                NavigationSplitView {
+                    sidebar
+                } content: {
+                    searchAndAssets
+                } detail: {
+                    assetDetail
+                }
+                .navigationSplitViewStyle(.balanced)
+            }
         }
-        .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 1_060, minHeight: 680)
         .toolbar {
             ToolbarItemGroup {
+                Button {
+                    if model.isCullingPresented {
+                        culling.requestExit { model.isCullingPresented = false }
+                    } else { model.isCullingPresented = true }
+                } label: {
+                    Label(model.isCullingPresented ? "返回媒体库" : "选片", systemImage: "star.leadinghalf.filled")
+                }
+                .disabled(model.startupPhase != .ready)
+                if !model.isCullingPresented {
                 Button(action: chooseMedia) {
                     Label("添加目录或媒体", systemImage: "folder.badge.plus")
                 }
@@ -50,6 +66,7 @@ struct ContentView: View {
                 }
                 .help("配置语音识别、向量、画面描述等模型服务")
                 .disabled(model.startupPhase != .ready)
+                }
             }
         }
         .sheet(isPresented: $model.isSettingsPresented) {
@@ -129,7 +146,7 @@ struct ContentView: View {
                 }
             }
             if !model.completedRoots.isEmpty {
-                Section("已完成") {
+                Section("已建库") {
                     ForEach(model.completedRoots) { root in
                         rootRow(root, queuePosition: nil)
                     }
@@ -1515,6 +1532,7 @@ private final class WindowInputMonitor: ObservableObject {
                   Self.hasNoCommandModifiers(event),
                   !Self.isEditingText(in: eventWindow),
                   model.player != nil,
+                  !model.isCullingPresented,
                   !model.isSettingsPresented,
                   model.errorMessage == nil else {
                 return event

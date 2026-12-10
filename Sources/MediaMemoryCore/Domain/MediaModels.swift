@@ -14,7 +14,11 @@ public enum MediaKind: String, Codable, Sendable, CaseIterable {
 
     /// 动图（GIF 等）本次不支持；该集合只收静态图。
     public static let imageExtensions: Set<String> = [
-        "avif", "heic", "heif", "jpeg", "jpg", "png", "tif", "tiff", "webp"
+        "avif", "heic", "heif", "jpeg", "jpg", "png", "tif", "tiff", "webp",
+        // Candidates still go through ImageIO probing. A suffix alone never
+        // promises that this OS supports the camera's RAW variant.
+        "dng", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "raf",
+        "rw2", "orf", "pef", "srw", "3fr", "fff", "mos", "mrw", "rwl"
     ]
 
     public static let videoExtensions: Set<String> = [

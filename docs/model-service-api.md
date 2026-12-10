@@ -99,7 +99,7 @@ Content-Type: application/json
 
 ## 4. 画面描述
 
-使用 OpenAI 兼容的多模态 `chat/completions` 接口。应用发送文字和按源时间排序的 `image_url` data URL，并请求以下 JSON Schema：
+使用 OpenAI 兼容的多模态 `chat/completions` 接口。应用发送文字和按源时间排序的 `image_url` data URL，期望模型返回以下字段：
 
 ```json
 {
@@ -123,7 +123,7 @@ Content-Type: application/json
 }
 ```
 
-应用同时接受被 Markdown JSON fence 包裹的对象，但不接受缺少字段或无法解析的自由文本。
+应用接受文本或文本分块。解析时保留唯一的完整描述，可读取代码块、单元素数组、单字段嵌套和单条字符串形式的细节。首次格式错误或输出截断时，应用携带原图与证据重新生成一次，并请求 JSON Schema（字段与类型约束）。服务明确拒绝该参数时，使用带具体示例的提示词。鉴权失败和明确拒答直接返回错误。
 
 ## 测试行为
 
@@ -132,7 +132,7 @@ Content-Type: application/json
 - ASR：应用生成的短 WAV；
 - 对齐：同一 WAV 与固定测试文本；
 - 向量：应用生成的图片与固定测试文字；
-- 描述：应用生成的图片与固定证据文字。
+- 描述：先测试单图，再用两张不同的合成关键帧测试视频片段。
 
 测试文件位于应用工作目录下的临时 `ModelTests` 子目录，请求结束后删除。测试不访问用户资源库。
 

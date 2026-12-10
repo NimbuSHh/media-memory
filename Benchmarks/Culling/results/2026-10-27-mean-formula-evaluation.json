@@ -1,0 +1,3977 @@
+{
+  "evaluationMode": "fixed-input-production-formula-replay",
+  "protocol": {
+    "createdAtUTC": "2026-10-27T13:11:53.391659+00:00",
+    "scoringSourceSHA256": "8e18385ed252810f226491a77878f8e5a30afa2786db3df4ebe77e1c5c541f11",
+    "evaluationMode": "fixed-input-production-formula-replay",
+    "scope": "Primary: current v4 technical-only detail pipeline, 240 images. Supplement: older full reassessment pipeline, 240 distinct images. Same source sub-scores and Vision signals for each pair. No prompt tuning, no fresh model calls. Do not infer new inference runtime or end-to-end prompt effects.",
+    "runs": [
+      {
+        "name": "development-current",
+        "spec": "Benchmarks/Culling/aadb-v1.json",
+        "source": "Benchmarks/Culling/results/2026-10-27-dimensions-development-baseline.predictions.json",
+        "destination": ".build/benchmarks/culling-mean-evaluation-20261027/development-current/predictions.json",
+        "sourcePredictionsSHA256": "9c4a6aa558aba16406013929c4e37dc4c47df9bfabb85c69534dd2bbb0756c46",
+        "sourceEvaluationMode": "full-production-inference"
+      },
+      {
+        "name": "holdout-v3-current",
+        "spec": "Benchmarks/Culling/aadb-holdout-v3.json",
+        "source": ".build/benchmarks/culling-dimensions-20261027/holdout-baseline/predictions.json",
+        "destination": ".build/benchmarks/culling-mean-evaluation-20261027/holdout-v3-current/predictions.json",
+        "sourcePredictionsSHA256": "3bbe485e1ef03761449354c5db74b33644dd5ed2168a2b05debfd04d43197bd8",
+        "sourceEvaluationMode": "full-production-inference"
+      },
+      {
+        "name": "historical-holdout-v1",
+        "spec": "Benchmarks/Culling/aadb-holdout-v1.json",
+        "source": "Benchmarks/Culling/results/2026-10-27-v4-development-b.predictions.json",
+        "destination": ".build/benchmarks/culling-mean-evaluation-20261027/historical-holdout-v1/predictions.json",
+        "sourcePredictionsSHA256": "f193e803c00632a464f9e1041c88db605442706af2eb2f7d2550479345c0eedc",
+        "sourceEvaluationMode": "development-v3-response-replay"
+      },
+      {
+        "name": "historical-holdout-v2",
+        "spec": "Benchmarks/Culling/aadb-holdout-v2.json",
+        "source": "Benchmarks/Culling/results/2026-10-27-v4-holdout-v2.predictions.json",
+        "destination": ".build/benchmarks/culling-mean-evaluation-20261027/historical-holdout-v2/predictions.json",
+        "sourcePredictionsSHA256": "c3059798d7c0ad693a05ac676898d909de74ac0d451f7d211600993e67d3d8bf",
+        "sourceEvaluationMode": "full-production-inference"
+      }
+    ]
+  },
+  "evaluatorSHA256": "d558bcb9f1d2ebe3295152b58e3eaa60efc7842f46b71939670d740a3a3572f1",
+  "runs": {
+    "development-current": {
+      "benchmark": "aadb-v1",
+      "model": "Qwen3.8-27B-oQ4e-mtp",
+      "sampleCount": 120,
+      "beforeEngine": "culling-auto-v4",
+      "afterEngine": "culling-auto-v4",
+      "beforeCodeSHA256": "2bbb13da572eb88a25dffe63ef652372aa0e2fe2a05fe7529273e205d638ef7e",
+      "afterCodeSHA256": "8e18385ed252810f226491a77878f8e5a30afa2786db3df4ebe77e1c5c541f11",
+      "benchmarkSHA256": "c35414ac72f455d69626ca15d186ead9ac5f7c96cb9f517eb32249ed43fd1d3b",
+      "before": {
+        "count": 120,
+        "spearman": 0.7134231341910225,
+        "clearPairCount": 4151,
+        "clearPairTies": 88,
+        "clearPairAccuracy": 0.8675018067935437,
+        "topK": 24,
+        "topPrecision": 0.5729166666666666,
+        "highCount": 42,
+        "lowCount": 28,
+        "selectedCount": 38,
+        "highRecallAt4Stars": 0.6666666666666666,
+        "selectionPrecision": 0.7368421052631579,
+        "lowPromotionRate": 0.0,
+        "highDeletionCount": 0,
+        "gradeCounts": {
+          "-1": 0,
+          "1": 3,
+          "2": 34,
+          "3": 45,
+          "4": 38,
+          "5": 0
+        },
+        "coverage": 1.0,
+        "spearman95CI": [
+          0.5963729924665623,
+          0.7977355777256491
+        ]
+      },
+      "beforeEvaluationMode": "full-production-inference",
+      "afterEvaluationMode": "fixed-input-production-formula-replay",
+      "after": {
+        "count": 120,
+        "spearman": 0.7125397084879895,
+        "clearPairCount": 4151,
+        "clearPairTies": 28,
+        "clearPairAccuracy": 0.8701517706576728,
+        "topK": 24,
+        "topPrecision": 0.515625,
+        "highCount": 42,
+        "lowCount": 28,
+        "selectedCount": 47,
+        "highRecallAt4Stars": 0.6904761904761905,
+        "selectionPrecision": 0.6170212765957447,
+        "lowPromotionRate": 0.0,
+        "highDeletionCount": 0,
+        "gradeCounts": {
+          "-1": 0,
+          "1": 1,
+          "2": 6,
+          "3": 66,
+          "4": 47,
+          "5": 0
+        },
+        "coverage": 1.0,
+        "spearman95CI": [
+          0.5981135795501741,
+          0.7915336908440969
+        ]
+      },
+      "afterChecks": {
+        "coverage": true,
+        "spearman": true,
+        "clearPairAccuracy": true,
+        "topPrecision": false,
+        "highRecallAt4Stars": false,
+        "lowPromotionRate": true,
+        "highDeletionCount": true,
+        "finished": true
+      },
+      "afterPassed": false,
+      "pairedDelta95CI": {
+        "spearman": [
+          -0.05843330113989398,
+          0.050228266130191934
+        ],
+        "highRecallAt4Stars": [
+          -0.11627906976744196,
+          0.16666666666666663
+        ],
+        "selectionPrecision": [
+          -0.23000000000000004,
+          -0.016161616161616155
+        ],
+        "lowPromotionRate": [
+          0.0,
+          0.0
+        ],
+        "topPrecision": [
+          -0.1916666666666666,
+          0.04166666666666663
+        ]
+      },
+      "transitions": {
+        "highRecovered": [
+          "farm1_308_19455763574_0c6b520947_b.jpg",
+          "farm1_318_20144269286_a8604674d2_b.jpg",
+          "farm1_295_19989298889_a75de623f9_b.jpg",
+          "farm1_295_19992021018_8942aae89a_b.jpg",
+          "farm1_261_19554101313_919dd9fcaf_b.jpg"
+        ],
+        "highLost": [
+          "farm1_264_20026445669_41cebb392e_b.jpg",
+          "farm1_478_20092844211_49570aaa2d_b.jpg",
+          "farm1_309_20161395546_593d24bb3d_b.jpg",
+          "farm1_355_20172202686_11edfce2d0_b.jpg"
+        ],
+        "lowNewlyPromoted": [],
+        "lowNoLongerPromoted": [],
+        "middleNewlySelected": [
+          "farm1_360_20149134936_edf88bc5ed_b.jpg",
+          "farm1_266_19567227034_f9257583de_b.jpg",
+          "farm1_290_20096396562_fe6a10f42d_b.jpg",
+          "farm1_346_19548767434_c8bceb8d71_b.jpg",
+          "farm1_278_19509344724_70c1002071_b.jpg",
+          "farm1_461_19471084634_9e30aa8613_b.jpg",
+          "farm1_288_19888900558_40c07a8df3_b.jpg",
+          "farm1_255_20195635825_11688f36a1_b.jpg",
+          "farm1_393_19517103694_8e15553d72_b.jpg"
+        ],
+        "middleNoLongerSelected": [
+          "farm1_306_19457181043_78dd1027c3_b.jpg"
+        ]
+      },
+      "bootstrap": "1000 paired image-level samples, seed 20261027; not independent photo-pair trials",
+      "beforeChecks": {
+        "coverage": true,
+        "spearman": true,
+        "clearPairAccuracy": true,
+        "topPrecision": false,
+        "highRecallAt4Stars": false,
+        "lowPromotionRate": true,
+        "highDeletionCount": true,
+        "finished": true
+      },
+      "beforePassed": false,
+      "diagnostics": {
+        "dimensionSpearman": [
+          0.6435607354425009,
+          0.6379253322943151,
+          0.6314636660840549,
+          0.42983759016597595,
+          0.6068198851350546
+        ],
+        "fiveDimensionMeanSpearman": 0.6811662288187181,
+        "overallSpearman": 0.6389208973002974,
+        "gradeChanges": [
+          {
+            "id": "farm1_264_20026445669_41cebb392e_b.jpg",
+            "humanMean": 0.7,
+            "beforeGrade": 4,
+            "afterGrade": 3,
+            "beforeScore": 71,
+            "afterScore": 3.47,
+            "dimensionScores": [
+              4,
+              3,
+              3.5,
+              3.5,
+              3
+            ],
+            "overallScore": 3.8
+          },
+          {
+            "id": "farm1_270_20273782841_4af077587e_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 48,
+            "afterScore": 2.53,
+            "dimensionScores": [
+              1.5,
+              3,
+              2.5,
+              3.5,
+              2.5
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_324_20256603892_4f28060cb6_b.jpg",
+            "humanMean": 0.4,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 45,
+            "afterScore": 2.63,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              3,
+              2.5
+            ],
+            "overallScore": 1.8
+          },
+          {
+            "id": "farm1_436_19877289230_45842bf119_b.jpg",
+            "humanMean": 0.55,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 3.05,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_478_20092844211_49570aaa2d_b.jpg",
+            "humanMean": 0.65,
+            "beforeGrade": 4,
+            "afterGrade": 3,
+            "beforeScore": 73,
+            "afterScore": 3.42,
+            "dimensionScores": [
+              4.5,
+              3.5,
+              3,
+              3,
+              2.5
+            ],
+            "overallScore": 4.0
+          },
+          {
+            "id": "farm1_382_20026804599_02cea786df_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 1,
+            "afterGrade": 3,
+            "beforeScore": 37,
+            "afterScore": 2.77,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              4,
+              3.5
+            ],
+            "overallScore": 0.6
+          },
+          {
+            "id": "farm1_339_19469015403_be8c24e75c_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 3.1,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              4,
+              3.5
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_392_20216481421_35b308f783_b.jpg",
+            "humanMean": 0.4,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 2.97,
+            "dimensionScores": [
+              4,
+              2.5,
+              3.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_375_20170033661_d2c9fea731_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 55,
+            "afterScore": 2.72,
+            "dimensionScores": [
+              3,
+              2.5,
+              2.5,
+              3,
+              2.5
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_324_20082073656_0a928e1dc5_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.52,
+            "dimensionScores": [
+              3,
+              2,
+              3,
+              2.5,
+              2
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_276_19512738813_c94254f9ef_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 54,
+            "afterScore": 2.9,
+            "dimensionScores": [
+              3.5,
+              3,
+              2.5,
+              3,
+              3
+            ],
+            "overallScore": 2.4
+          },
+          {
+            "id": "farm1_309_20161395546_593d24bb3d_b.jpg",
+            "humanMean": 0.65,
+            "beforeGrade": 4,
+            "afterGrade": 3,
+            "beforeScore": 70,
+            "afterScore": 3.3,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 3.8
+          },
+          {
+            "id": "farm1_371_19566281863_bd2801d29a_b.jpg",
+            "humanMean": 0.55,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 53,
+            "afterScore": 2.68,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_360_20149134936_edf88bc5ed_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 66,
+            "afterScore": 3.52,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3.5,
+              4,
+              3.5
+            ],
+            "overallScore": 3.1
+          },
+          {
+            "id": "farm1_549_20305941296_2384d684ef_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 3.05,
+            "dimensionScores": [
+              3,
+              3,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_353_20162241261_fa2fbb0b1c_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 52,
+            "afterScore": 2.53,
+            "dimensionScores": [
+              3,
+              2.5,
+              2.5,
+              2.5,
+              2
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_266_19567227034_f9257583de_b.jpg",
+            "humanMean": 0.417,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 68,
+            "afterScore": 3.68,
+            "dimensionScores": [
+              4,
+              3.5,
+              4,
+              3.5,
+              4
+            ],
+            "overallScore": 3.1
+          },
+          {
+            "id": "farm1_306_19457181043_78dd1027c3_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 4,
+            "afterGrade": 3,
+            "beforeScore": 73,
+            "afterScore": 3.3,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 4.3
+          },
+          {
+            "id": "farm1_350_20097601390_9bbe66dae2_b.jpg",
+            "humanMean": 0.1,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 46,
+            "afterScore": 2.58,
+            "dimensionScores": [
+              3,
+              2.5,
+              2.5,
+              3,
+              2.5
+            ],
+            "overallScore": 2.0
+          },
+          {
+            "id": "farm1_308_19455763574_0c6b520947_b.jpg",
+            "humanMean": 0.9,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 67,
+            "afterScore": 3.53,
+            "dimensionScores": [
+              4,
+              3.5,
+              3.5,
+              3.5,
+              3.5
+            ],
+            "overallScore": 3.2
+          },
+          {
+            "id": "farm1_483_19993339198_6209f4d976_b.jpg",
+            "humanMean": 0.2,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 51,
+            "afterScore": 2.93,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 2.1
+          },
+          {
+            "id": "farm1_367_20195531832_c9c7237431_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.5,
+            "dimensionScores": [
+              2.5,
+              3,
+              2,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_325_20082085378_d3309bf4bd_b.jpg",
+            "humanMean": 0.4,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 3.13,
+            "dimensionScores": [
+              3,
+              3,
+              3.5,
+              3,
+              3.5
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_290_20096396562_fe6a10f42d_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 68,
+            "afterScore": 3.53,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3.5,
+              3.5,
+              4
+            ],
+            "overallScore": 3.2
+          },
+          {
+            "id": "farm1_325_19802601148_ae82389c53_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 3.33,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3,
+              4,
+              3.5
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_559_20179833005_4e1d7b1529_b.jpg",
+            "humanMean": 0.75,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 2.92,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              3,
+              2.5
+            ],
+            "overallScore": 3.0
+          },
+          {
+            "id": "farm1_329_20196720351_8727461f8d_b.jpg",
+            "humanMean": 0.55,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 2.9,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.9
+          },
+          {
+            "id": "farm1_318_20144269286_a8604674d2_b.jpg",
+            "humanMean": 0.938,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 64,
+            "afterScore": 3.6,
+            "dimensionScores": [
+              4,
+              3.5,
+              4,
+              3.5,
+              4
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_346_19548767434_c8bceb8d71_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 67,
+            "afterScore": 3.65,
+            "dimensionScores": [
+              3.5,
+              4,
+              4,
+              3.5,
+              4
+            ],
+            "overallScore": 2.9
+          },
+          {
+            "id": "farm1_355_20172202686_11edfce2d0_b.jpg",
+            "humanMean": 0.7,
+            "beforeGrade": 4,
+            "afterGrade": 3,
+            "beforeScore": 72,
+            "afterScore": 3.33,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 4.0
+          },
+          {
+            "id": "farm1_386_19953023838_0c66d3aa8e_b.jpg",
+            "humanMean": 0.4,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.78,
+            "dimensionScores": [
+              4,
+              2.5,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_278_19509344724_70c1002071_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 68,
+            "afterScore": 3.55,
+            "dimensionScores": [
+              4,
+              3,
+              4,
+              3.5,
+              3.5
+            ],
+            "overallScore": 3.3
+          },
+          {
+            "id": "farm1_285_20212938795_326abf07d9_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 1,
+            "afterGrade": 2,
+            "beforeScore": 35,
+            "afterScore": 2.25,
+            "dimensionScores": [
+              3,
+              2.5,
+              2.5,
+              2.5,
+              2
+            ],
+            "overallScore": 1.0
+          },
+          {
+            "id": "farm1_354_19985380362_d984ed5007_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.7,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              3,
+              2.5
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_461_19471084634_9e30aa8613_b.jpg",
+            "humanMean": 0.55,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 67,
+            "afterScore": 3.53,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3.5,
+              4,
+              3.5
+            ],
+            "overallScore": 3.2
+          },
+          {
+            "id": "farm1_295_19989298889_a75de623f9_b.jpg",
+            "humanMean": 0.8,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 67,
+            "afterScore": 3.6,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              4,
+              3.5,
+              4
+            ],
+            "overallScore": 3.1
+          },
+          {
+            "id": "farm1_323_20169848976_12eaa97fbe_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 51,
+            "afterScore": 2.78,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_367_19457431333_6d74642b9e_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 3.03,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_291_19569799843_ab6d9d52cc_b.jpg",
+            "humanMean": 0.15,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 53,
+            "afterScore": 2.88,
+            "dimensionScores": [
+              2.5,
+              3,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_288_19888900558_40c07a8df3_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 69,
+            "afterScore": 3.77,
+            "dimensionScores": [
+              4,
+              4,
+              3.5,
+              4,
+              4
+            ],
+            "overallScore": 3.1
+          },
+          {
+            "id": "farm1_269_19641254563_a44053762b_b.jpg",
+            "humanMean": 0.2,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 47,
+            "afterScore": 2.52,
+            "dimensionScores": [
+              3,
+              2.5,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.1
+          },
+          {
+            "id": "farm1_471_19562294213_3564ca0ed9_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 51,
+            "afterScore": 2.72,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              3,
+              2.5
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_295_19992021018_8942aae89a_b.jpg",
+            "humanMean": 0.65,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 63,
+            "afterScore": 3.58,
+            "dimensionScores": [
+              4,
+              3.5,
+              3.5,
+              4,
+              4
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_263_19800384568_ca4ae57674_b.jpg",
+            "humanMean": 0.65,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 54,
+            "afterScore": 3.05,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_318_19708028743_ae6757a846_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 3.1,
+            "dimensionScores": [
+              3.5,
+              2.5,
+              3.5,
+              3.5,
+              3
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_358_19464797504_23f2bd28de_b.jpg",
+            "humanMean": 0.2,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 52,
+            "afterScore": 2.68,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_440_19799201248_38cc3107d8_b.jpg",
+            "humanMean": 0.7,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 2.92,
+            "dimensionScores": [
+              3,
+              2.5,
+              3.5,
+              2.5,
+              3
+            ],
+            "overallScore": 3.0
+          },
+          {
+            "id": "farm1_255_20195635825_11688f36a1_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 67,
+            "afterScore": 3.53,
+            "dimensionScores": [
+              4,
+              3.5,
+              3.5,
+              3.5,
+              3.5
+            ],
+            "overallScore": 3.2
+          },
+          {
+            "id": "farm1_393_19517103694_8e15553d72_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 69,
+            "afterScore": 3.63,
+            "dimensionScores": [
+              4,
+              3.5,
+              3.5,
+              3.5,
+              4
+            ],
+            "overallScore": 3.3
+          },
+          {
+            "id": "farm1_261_19554101313_919dd9fcaf_b.jpg",
+            "humanMean": 0.65,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 66,
+            "afterScore": 3.58,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3.5,
+              4,
+              4
+            ],
+            "overallScore": 3.0
+          }
+        ]
+      }
+    },
+    "holdout-v3-current": {
+      "benchmark": "aadb-holdout-v3",
+      "model": "Qwen3.8-27B-oQ4e-mtp",
+      "sampleCount": 120,
+      "beforeEngine": "culling-auto-v4",
+      "afterEngine": "culling-auto-v4",
+      "beforeCodeSHA256": "2bbb13da572eb88a25dffe63ef652372aa0e2fe2a05fe7529273e205d638ef7e",
+      "afterCodeSHA256": "8e18385ed252810f226491a77878f8e5a30afa2786db3df4ebe77e1c5c541f11",
+      "benchmarkSHA256": "6c65580164afcae1a959cd2c36cb381086440fb13ff998fad99142d53d1119a7",
+      "before": {
+        "count": 120,
+        "spearman": 0.6089511008183378,
+        "clearPairCount": 4119,
+        "clearPairTies": 102,
+        "clearPairAccuracy": 0.8118475358096625,
+        "topK": 24,
+        "topPrecision": 0.4047619047619047,
+        "highCount": 37,
+        "lowCount": 33,
+        "selectedCount": 38,
+        "highRecallAt4Stars": 0.6216216216216216,
+        "selectionPrecision": 0.6052631578947368,
+        "lowPromotionRate": 0.030303030303030304,
+        "highDeletionCount": 0,
+        "gradeCounts": {
+          "-1": 0,
+          "1": 6,
+          "2": 34,
+          "3": 42,
+          "4": 37,
+          "5": 1
+        },
+        "coverage": 1.0,
+        "spearman95CI": [
+          0.47840058613554315,
+          0.7099882996711363
+        ]
+      },
+      "beforeEvaluationMode": "full-production-inference",
+      "afterEvaluationMode": "fixed-input-production-formula-replay",
+      "after": {
+        "count": 120,
+        "spearman": 0.5913673340978338,
+        "clearPairCount": 4119,
+        "clearPairTies": 51,
+        "clearPairAccuracy": 0.7993445010924982,
+        "topK": 24,
+        "topPrecision": 0.4647435897435897,
+        "highCount": 37,
+        "lowCount": 33,
+        "selectedCount": 43,
+        "highRecallAt4Stars": 0.5945945945945946,
+        "selectionPrecision": 0.5116279069767442,
+        "lowPromotionRate": 0.12121212121212122,
+        "highDeletionCount": 0,
+        "gradeCounts": {
+          "-1": 0,
+          "1": 0,
+          "2": 8,
+          "3": 69,
+          "4": 43,
+          "5": 0
+        },
+        "coverage": 1.0,
+        "spearman95CI": [
+          0.44864439868919354,
+          0.7026373091583231
+        ]
+      },
+      "afterChecks": {
+        "coverage": true,
+        "spearman": true,
+        "clearPairAccuracy": false,
+        "topPrecision": false,
+        "highRecallAt4Stars": false,
+        "lowPromotionRate": false,
+        "highDeletionCount": true,
+        "finished": true
+      },
+      "afterPassed": false,
+      "pairedDelta95CI": {
+        "spearman": [
+          -0.07613267567164683,
+          0.03860591313030726
+        ],
+        "highRecallAt4Stars": [
+          -0.1470588235294118,
+          0.08333333333333326
+        ],
+        "selectionPrecision": [
+          -0.19683257918552044,
+          -0.0046511627906976605
+        ],
+        "lowPromotionRate": [
+          0.0,
+          0.1935483870967742
+        ],
+        "topPrecision": [
+          -0.07500000000000001,
+          0.20833333333333331
+        ]
+      },
+      "transitions": {
+        "highRecovered": [
+          "farm1_345_20145296442_b97ef4d0b2_b.jpg",
+          "farm1_353_20129730016_a6e7eca69b_b.jpg"
+        ],
+        "highLost": [
+          "farm1_257_19479844863_d092e90a76_b.jpg",
+          "farm1_280_20112599552_4b9142afa9_b.jpg",
+          "farm1_493_19564086333_84bde9e49d_b.jpg"
+        ],
+        "lowNewlyPromoted": [
+          "farm1_263_20166162696_d07210b2cd_b.jpg",
+          "farm1_329_20025551378_232a3c95fa_b.jpg",
+          "farm1_260_19968015298_e104825b04_b.jpg"
+        ],
+        "lowNoLongerPromoted": [],
+        "middleNewlySelected": [
+          "farm1_354_20262606815_c090da5598_b.jpg",
+          "farm1_395_20138913210_603de098e6_b.jpg",
+          "farm1_535_19895268770_849590250a_b.jpg",
+          "farm1_347_19998876171_8cbce20f74_b.jpg",
+          "farm1_361_19996050940_34bffeefcc_b.jpg"
+        ],
+        "middleNoLongerSelected": [
+          "farm1_299_20139306706_8c9fd8c0e3_b.jpg",
+          "farm1_317_19584188743_ede41fd534_b.jpg"
+        ]
+      },
+      "bootstrap": "1000 paired image-level samples, seed 20261027; not independent photo-pair trials",
+      "beforeChecks": {
+        "coverage": true,
+        "spearman": true,
+        "clearPairAccuracy": true,
+        "topPrecision": false,
+        "highRecallAt4Stars": false,
+        "lowPromotionRate": true,
+        "highDeletionCount": true,
+        "finished": true
+      },
+      "beforePassed": false,
+      "diagnostics": {
+        "dimensionSpearman": [
+          0.6007395906583023,
+          0.42918370375555415,
+          0.6152746864829772,
+          0.29413077171084234,
+          0.4597019332835172
+        ],
+        "fiveDimensionMeanSpearman": 0.5534285905585505,
+        "overallSpearman": 0.5487996234411872,
+        "gradeChanges": [
+          {
+            "id": "farm1_289_20177895041_bcbf936ba6_b.jpg",
+            "humanMean": 0.4,
+            "beforeGrade": 1,
+            "afterGrade": 2,
+            "beforeScore": 36,
+            "afterScore": 2.33,
+            "dimensionScores": [
+              2.5,
+              2.5,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 1.0
+          },
+          {
+            "id": "farm1_311_20129422536_e9952e0d6e_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 56,
+            "afterScore": 2.95,
+            "dimensionScores": [
+              2.5,
+              3,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_354_20262606815_c090da5598_b.jpg",
+            "humanMean": 0.55,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 64,
+            "afterScore": 3.67,
+            "dimensionScores": [
+              4,
+              3.5,
+              4,
+              4,
+              4
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_466_20285413695_54f73b3473_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 42,
+            "afterScore": 2.83,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 1.0
+          },
+          {
+            "id": "farm1_345_20145296442_b97ef4d0b2_b.jpg",
+            "humanMean": 0.75,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 68,
+            "afterScore": 3.53,
+            "dimensionScores": [
+              4,
+              3.5,
+              4,
+              3,
+              3.5
+            ],
+            "overallScore": 3.2
+          },
+          {
+            "id": "farm1_368_20213927391_59c674bc10_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 3.17,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3,
+              3,
+              3.5
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_299_19991654508_9d691722ae_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 2.97,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_325_20002796770_7beb721dd7_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 2.88,
+            "dimensionScores": [
+              2.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_384_20178907352_9455903780_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 1,
+            "afterGrade": 2,
+            "beforeScore": 37,
+            "afterScore": 2.23,
+            "dimensionScores": [
+              3,
+              2,
+              2.5,
+              2.5,
+              2
+            ],
+            "overallScore": 1.4
+          },
+          {
+            "id": "farm1_295_20204365145_1b7ca7cdd3_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 3.3,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              4,
+              3.5
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_505_19709288534_becbc3cf32_b.jpg",
+            "humanMean": 0.05,
+            "beforeGrade": 1,
+            "afterGrade": 2,
+            "beforeScore": 18,
+            "afterScore": 1.5,
+            "dimensionScores": [
+              1,
+              2,
+              2.5,
+              2,
+              1.5
+            ],
+            "overallScore": 0.0
+          },
+          {
+            "id": "farm1_263_20166162696_d07210b2cd_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 67,
+            "afterScore": 3.53,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3.5,
+              4,
+              3.5
+            ],
+            "overallScore": 3.2
+          },
+          {
+            "id": "farm1_340_20084648046_067ac3b90a_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 53,
+            "afterScore": 2.75,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              3,
+              2.5
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_339_20000275659_975cdb2580_b.jpg",
+            "humanMean": 0.7,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 3.17,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              3,
+              3.5
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_423_20087039869_dc36e68a58_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.98,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              3,
+              3.5
+            ],
+            "overallScore": 1.9
+          },
+          {
+            "id": "farm1_299_20139306706_8c9fd8c0e3_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 4,
+            "afterGrade": 3,
+            "beforeScore": 71,
+            "afterScore": 3.33,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 4.0
+          },
+          {
+            "id": "farm1_257_19479844863_d092e90a76_b.jpg",
+            "humanMean": 0.8,
+            "beforeGrade": 4,
+            "afterGrade": 3,
+            "beforeScore": 70,
+            "afterScore": 3.43,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3.5,
+              3,
+              3.5
+            ],
+            "overallScore": 3.6
+          },
+          {
+            "id": "farm1_317_19584188743_ede41fd534_b.jpg",
+            "humanMean": 0.55,
+            "beforeGrade": 4,
+            "afterGrade": 3,
+            "beforeScore": 70,
+            "afterScore": 3.38,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              3.5,
+              3
+            ],
+            "overallScore": 3.8
+          },
+          {
+            "id": "farm1_280_20112599552_4b9142afa9_b.jpg",
+            "humanMean": 0.7,
+            "beforeGrade": 4,
+            "afterGrade": 3,
+            "beforeScore": 72,
+            "afterScore": 3.4,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              4,
+              3.5
+            ],
+            "overallScore": 3.9
+          },
+          {
+            "id": "farm1_395_20138913210_603de098e6_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 65,
+            "afterScore": 3.57,
+            "dimensionScores": [
+              4,
+              3.5,
+              3.5,
+              4,
+              3.5
+            ],
+            "overallScore": 2.9
+          },
+          {
+            "id": "farm1_493_19564086333_84bde9e49d_b.jpg",
+            "humanMean": 0.8,
+            "beforeGrade": 4,
+            "afterGrade": 3,
+            "beforeScore": 70,
+            "afterScore": 3.43,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              4,
+              3,
+              3
+            ],
+            "overallScore": 3.6
+          },
+          {
+            "id": "farm1_335_19479932084_b2b4289179_b.jpg",
+            "humanMean": 0.4,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 41,
+            "afterScore": 2.82,
+            "dimensionScores": [
+              3,
+              3.5,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 0.9
+          },
+          {
+            "id": "farm1_321_19518897624_06d4994ee3_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 54,
+            "afterScore": 2.9,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 2.4
+          },
+          {
+            "id": "farm1_279_19472464404_d387627760_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 56,
+            "afterScore": 3.15,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              3,
+              3.5
+            ],
+            "overallScore": 2.4
+          },
+          {
+            "id": "farm1_371_19800073119_d93a77f3cc_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 56,
+            "afterScore": 2.67,
+            "dimensionScores": [
+              2,
+              3,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 3.0
+          },
+          {
+            "id": "farm1_535_19895268770_849590250a_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 65,
+            "afterScore": 3.55,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3.5,
+              4,
+              4
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_353_20129730016_a6e7eca69b_b.jpg",
+            "humanMean": 0.65,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 67,
+            "afterScore": 3.6,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              4,
+              3.5,
+              4
+            ],
+            "overallScore": 3.1
+          },
+          {
+            "id": "farm4_3827_20079211790_d8bb8b52da_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 3.03,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_310_19994370845_452a6a9037_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 1,
+            "afterGrade": 2,
+            "beforeScore": 24,
+            "afterScore": 1.8,
+            "dimensionScores": [
+              2,
+              2.5,
+              2,
+              2,
+              2
+            ],
+            "overallScore": 0.3
+          },
+          {
+            "id": "farm1_329_20025551378_232a3c95fa_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 63,
+            "afterScore": 3.53,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3.5,
+              4,
+              4
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_368_20075608942_ce25bf6da9_b.jpg",
+            "humanMean": 0.2,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 56,
+            "afterScore": 2.73,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.9
+          },
+          {
+            "id": "farm1_386_19977218259_97febb39af_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 53,
+            "afterScore": 2.88,
+            "dimensionScores": [
+              2.5,
+              3,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_391_19645963734_f7c6b68a40_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 3.38,
+            "dimensionScores": [
+              3.5,
+              4,
+              3.5,
+              3.5,
+              3.5
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm4_3802_20189441641_afe1fd65cd_b.jpg",
+            "humanMean": 0.15,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 56,
+            "afterScore": 3,
+            "dimensionScores": [
+              3,
+              3,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_282_20085390669_cf51553cc3_b.jpg",
+            "humanMean": 0.812,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 3.02,
+            "dimensionScores": [
+              3,
+              3,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_279_20197045962_964614786f_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 55,
+            "afterScore": 2.73,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.9
+          },
+          {
+            "id": "farm1_313_20306340576_d96dc06b08_b.jpg",
+            "humanMean": 0.7,
+            "beforeGrade": 5,
+            "afterGrade": 4,
+            "beforeScore": 92,
+            "afterScore": 4.33,
+            "dimensionScores": [
+              4,
+              4,
+              4,
+              4.5,
+              4.5
+            ],
+            "overallScore": 5.0
+          },
+          {
+            "id": "farm1_325_20092793440_1cbcc33344_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 3.12,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_324_19925157008_7c1c9678c5_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 52,
+            "afterScore": 2.93,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.1
+          },
+          {
+            "id": "farm1_386_19945318379_9743ea87ff_b.jpg",
+            "humanMean": 0.2,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.5,
+            "dimensionScores": [
+              3,
+              2,
+              3,
+              2.5,
+              2
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_337_20114308926_40baa78e63_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 2.85,
+            "dimensionScores": [
+              3.5,
+              3,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 3.1
+          },
+          {
+            "id": "farm4_3723_20126679476_643fd27f93_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 56,
+            "afterScore": 2.87,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              3,
+              2.5
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_371_19360550413_20cda81766_b.jpg",
+            "humanMean": 0.438,
+            "beforeGrade": 1,
+            "afterGrade": 2,
+            "beforeScore": 19,
+            "afterScore": 1.58,
+            "dimensionScores": [
+              1,
+              2,
+              2.5,
+              2.5,
+              1.5
+            ],
+            "overallScore": 0.0
+          },
+          {
+            "id": "farm4_3693_19991024618_91bf7e15aa_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 3.07,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.9
+          },
+          {
+            "id": "farm1_345_19953071359_8f955879f4_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.63,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm4_3703_19520585233_26c67f936d_b.jpg",
+            "humanMean": 0.15,
+            "beforeGrade": 1,
+            "afterGrade": 2,
+            "beforeScore": 19,
+            "afterScore": 1.58,
+            "dimensionScores": [
+              1.5,
+              2,
+              2,
+              2,
+              2
+            ],
+            "overallScore": 0.0
+          },
+          {
+            "id": "farm1_260_19968015298_e104825b04_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 66,
+            "afterScore": 3.5,
+            "dimensionScores": [
+              3.5,
+              4,
+              3,
+              3.5,
+              4
+            ],
+            "overallScore": 3.0
+          },
+          {
+            "id": "farm1_347_19998876171_8cbce20f74_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 65,
+            "afterScore": 3.5,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              4,
+              3.5,
+              3.5
+            ],
+            "overallScore": 3.0
+          },
+          {
+            "id": "farm1_276_20094943465_3cf4ec57f9_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 55,
+            "afterScore": 3.13,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              3,
+              3.5
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_259_19806623318_4e58558f2e_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 3.08,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_361_19996050940_34bffeefcc_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 68,
+            "afterScore": 3.62,
+            "dimensionScores": [
+              3.5,
+              4,
+              3.5,
+              3.5,
+              4
+            ],
+            "overallScore": 3.2
+          },
+          {
+            "id": "farm1_295_19880032928_aedd4bbfa5_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 53,
+            "afterScore": 2.83,
+            "dimensionScores": [
+              2.5,
+              3,
+              2.5,
+              3.5,
+              3
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_372_20190835015_5593b56a3d_b.jpg",
+            "humanMean": 0.2,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 52,
+            "afterScore": 3.13,
+            "dimensionScores": [
+              3,
+              3.5,
+              3.5,
+              3.5,
+              3.5
+            ],
+            "overallScore": 1.8
+          },
+          {
+            "id": "farm1_561_20013789470_5184a95e43_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 51,
+            "afterScore": 2.72,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              3,
+              2.5
+            ],
+            "overallScore": 2.3
+          }
+        ]
+      }
+    },
+    "historical-holdout-v1": {
+      "benchmark": "aadb-holdout-v1",
+      "model": "Qwen3.8-27B-oQ4e-mtp",
+      "sampleCount": 120,
+      "beforeEngine": "culling-auto-v4",
+      "afterEngine": "culling-auto-v4",
+      "beforeCodeSHA256": "992dfbe1b10e09832247c479b25c218dcfe99c0dfbcde19e935fab9ae4109a57",
+      "afterCodeSHA256": "8e18385ed252810f226491a77878f8e5a30afa2786db3df4ebe77e1c5c541f11",
+      "benchmarkSHA256": "646cb5097a861b620dfd4c338bc10a952666abe194b95d387c026bc6bcffb118",
+      "before": {
+        "count": 120,
+        "spearman": 0.7027664632271203,
+        "clearPairCount": 3968,
+        "clearPairTies": 51,
+        "clearPairAccuracy": 0.8665574596774194,
+        "topK": 24,
+        "topPrecision": 0.6535714285714286,
+        "highCount": 37,
+        "lowCount": 30,
+        "selectedCount": 40,
+        "highRecallAt4Stars": 0.6756756756756757,
+        "selectionPrecision": 0.625,
+        "lowPromotionRate": 0.0,
+        "highDeletionCount": 0,
+        "gradeCounts": {
+          "-1": 0,
+          "1": 3,
+          "2": 42,
+          "3": 35,
+          "4": 34,
+          "5": 6
+        },
+        "coverage": 1.0,
+        "spearman95CI": [
+          0.5731386817354346,
+          0.8077417836114678
+        ]
+      },
+      "beforeEvaluationMode": "development-v3-response-replay",
+      "afterEvaluationMode": "fixed-input-production-formula-replay",
+      "after": {
+        "count": 120,
+        "spearman": 0.7072748483164146,
+        "clearPairCount": 3968,
+        "clearPairTies": 31,
+        "clearPairAccuracy": 0.8658014112903226,
+        "topK": 24,
+        "topPrecision": 0.511904761904762,
+        "highCount": 37,
+        "lowCount": 30,
+        "selectedCount": 44,
+        "highRecallAt4Stars": 0.6756756756756757,
+        "selectionPrecision": 0.5681818181818182,
+        "lowPromotionRate": 0.0,
+        "highDeletionCount": 0,
+        "gradeCounts": {
+          "-1": 0,
+          "1": 0,
+          "2": 6,
+          "3": 70,
+          "4": 41,
+          "5": 3
+        },
+        "coverage": 1.0,
+        "spearman95CI": [
+          0.5873729294076186,
+          0.8059866014689789
+        ]
+      },
+      "afterChecks": {
+        "coverage": true,
+        "spearman": true,
+        "clearPairAccuracy": true,
+        "topPrecision": false,
+        "highRecallAt4Stars": false,
+        "lowPromotionRate": true,
+        "highDeletionCount": true,
+        "finished": true
+      },
+      "afterPassed": false,
+      "pairedDelta95CI": {
+        "spearman": [
+          -0.044317049524118746,
+          0.058578362774138304
+        ],
+        "highRecallAt4Stars": [
+          -0.08333333333333337,
+          0.07894736842105254
+        ],
+        "selectionPrecision": [
+          -0.12318840579710144,
+          0.0
+        ],
+        "lowPromotionRate": [
+          0.0,
+          0.0
+        ],
+        "topPrecision": [
+          -0.22023809523809518,
+          0.01388888888888884
+        ]
+      },
+      "transitions": {
+        "highRecovered": [
+          "farm1_373_20159844396_b397c8045c_b.jpg"
+        ],
+        "highLost": [
+          "farm1_360_20064223101_0150413611_b.jpg"
+        ],
+        "lowNewlyPromoted": [],
+        "lowNoLongerPromoted": [],
+        "middleNewlySelected": [
+          "farm1_277_20062245416_d56489aa25_b.jpg",
+          "farm1_379_19531605053_ed1b833cb0_b.jpg",
+          "farm1_268_20088423236_f63d12b2a5_b.jpg",
+          "farm1_383_19459572084_d4e6eca9e9_b.jpg"
+        ],
+        "middleNoLongerSelected": []
+      },
+      "bootstrap": "1000 paired image-level samples, seed 20261027; not independent photo-pair trials",
+      "beforeChecks": {
+        "coverage": true,
+        "spearman": true,
+        "clearPairAccuracy": true,
+        "topPrecision": true,
+        "highRecallAt4Stars": false,
+        "lowPromotionRate": true,
+        "highDeletionCount": true,
+        "finished": true
+      },
+      "beforePassed": false,
+      "diagnostics": {
+        "dimensionSpearman": [
+          0.5881656054297975,
+          0.6272716727129075,
+          0.6896837867062016,
+          0.5329041228846835,
+          0.6759418248577708
+        ],
+        "fiveDimensionMeanSpearman": 0.6821453877318352,
+        "overallSpearman": 0.6145791321219808,
+        "gradeChanges": [
+          {
+            "id": "farm1_286_20013434330_d99ab6b9a0_b.jpg",
+            "humanMean": 0.65,
+            "beforeGrade": 5,
+            "afterGrade": 4,
+            "beforeScore": 89,
+            "afterScore": 4.37,
+            "dimensionScores": [
+              4.5,
+              4,
+              4.5,
+              4,
+              4.5
+            ],
+            "overallScore": 4.7
+          },
+          {
+            "id": "farm1_388_19536164084_0a725a3062_b.jpg",
+            "humanMean": 0.65,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 3.1,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              4,
+              3.5
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_266_20022112429_b0a40b39d1_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 55,
+            "afterScore": 2.92,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_367_20013685098_9145932929_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 53,
+            "afterScore": 3.03,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              4,
+              3.5
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_318_20179290192_4ccf179f2e_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 56,
+            "afterScore": 2.73,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.9
+          },
+          {
+            "id": "farm1_276_20084072610_ee76cbbb06_b.jpg",
+            "humanMean": 0.15,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 2.77,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 3.1
+          },
+          {
+            "id": "farm1_277_20062245416_d56489aa25_b.jpg",
+            "humanMean": 0.55,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 69,
+            "afterScore": 3.97,
+            "dimensionScores": [
+              4,
+              4,
+              4.5,
+              4,
+              4.5
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_395_19360481583_fab0288633_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 52,
+            "afterScore": 2.67,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_338_20017144580_d7f4bdff3c_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 1,
+            "afterGrade": 2,
+            "beforeScore": 39,
+            "afterScore": 1.92,
+            "dimensionScores": [
+              1.5,
+              2,
+              2.5,
+              2,
+              1.5
+            ],
+            "overallScore": 2.0
+          },
+          {
+            "id": "farm1_392_20138260089_60d41675c9_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 54,
+            "afterScore": 2.78,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              3,
+              2.5
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_378_20210116871_609391707f_b.jpg",
+            "humanMean": 0.1,
+            "beforeGrade": 1,
+            "afterGrade": 2,
+            "beforeScore": 19,
+            "afterScore": 1.58,
+            "dimensionScores": [
+              1,
+              2.5,
+              2,
+              2.5,
+              1.5
+            ],
+            "overallScore": 0.0
+          },
+          {
+            "id": "farm1_328_20010841600_1fed351b17_b.jpg",
+            "humanMean": 0.95,
+            "beforeGrade": 5,
+            "afterGrade": 4,
+            "beforeScore": 85,
+            "afterScore": 4.22,
+            "dimensionScores": [
+              4.5,
+              4,
+              4,
+              4,
+              4.5
+            ],
+            "overallScore": 4.3
+          },
+          {
+            "id": "farm1_338_19948918519_11233c34d5_b.jpg",
+            "humanMean": 0.4,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 54,
+            "afterScore": 2.77,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_379_20304608416_6f4885d804_b.jpg",
+            "humanMean": 0.15,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 56,
+            "afterScore": 3.02,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_520_20137342720_004de91ac6_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 3.13,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_379_19531605053_ed1b833cb0_b.jpg",
+            "humanMean": 0.55,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 62,
+            "afterScore": 3.78,
+            "dimensionScores": [
+              4,
+              4,
+              4,
+              4.5,
+              4
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_368_20099193988_395c8c665d_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 55,
+            "afterScore": 3,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_373_19942727140_4b2f1fae7c_b.jpg",
+            "humanMean": 0.4,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 3.05,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_313_19879680128_23d9707ff5_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 55,
+            "afterScore": 3,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_390_20300647766_572627c7cf_b.jpg",
+            "humanMean": 0.2,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.7,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              3,
+              2.5
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_278_20143295048_5e804e5715_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 52,
+            "afterScore": 2.95,
+            "dimensionScores": [
+              3.5,
+              2.5,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm4_3753_20174302861_684ceeffe8_b.jpg",
+            "humanMean": 0.208,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 55,
+            "afterScore": 2.85,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm4_3798_19991704799_75603bcb01_b.jpg",
+            "humanMean": 0.292,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 56,
+            "afterScore": 3.28,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              4,
+              3.5
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_397_20093972990_61bf0d9b91_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 55,
+            "afterScore": 2.87,
+            "dimensionScores": [
+              2.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_360_20064223101_0150413611_b.jpg",
+            "humanMean": 0.75,
+            "beforeGrade": 4,
+            "afterGrade": 3,
+            "beforeScore": 72,
+            "afterScore": 3.33,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 4.0
+          },
+          {
+            "id": "farm1_383_20099029022_17e928779c_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.72,
+            "dimensionScores": [
+              2.5,
+              3,
+              2.5,
+              3,
+              3
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_345_19920600970_4da918d3d4_b.jpg",
+            "humanMean": 0.55,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 3.15,
+            "dimensionScores": [
+              3,
+              3.5,
+              3.5,
+              3,
+              3.5
+            ],
+            "overallScore": 2.4
+          },
+          {
+            "id": "farm4_3722_20058618856_d52a8755bb_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 55,
+            "afterScore": 2.72,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_319_19977715338_bd1384553f_b.jpg",
+            "humanMean": 0.95,
+            "beforeGrade": 5,
+            "afterGrade": 4,
+            "beforeScore": 85,
+            "afterScore": 4.23,
+            "dimensionScores": [
+              4,
+              4,
+              4.5,
+              4,
+              4.5
+            ],
+            "overallScore": 4.4
+          },
+          {
+            "id": "farm1_390_19661234733_809a15cc95_b.jpg",
+            "humanMean": 0.15,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 49,
+            "afterScore": 2.62,
+            "dimensionScores": [
+              2.5,
+              3,
+              2.5,
+              3,
+              2.5
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_282_20021449179_23e12fa551_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 52,
+            "afterScore": 2.95,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_279_19542139413_cf3c1b9746_b.jpg",
+            "humanMean": 0.4,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.77,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              3,
+              2.5
+            ],
+            "overallScore": 2.1
+          },
+          {
+            "id": "farm4_3748_19593346624_f1440587bb_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 55,
+            "afterScore": 2.78,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_394_20015941710_cfe812bb6e_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 2.92,
+            "dimensionScores": [
+              3,
+              3,
+              3.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 3.0
+          },
+          {
+            "id": "farm1_507_20006041218_975fde4d6d_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 2.72,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              2.5,
+              2
+            ],
+            "overallScore": 3.3
+          },
+          {
+            "id": "farm1_343_20095781170_16f3d1682f_b.jpg",
+            "humanMean": 0.4,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 3.03,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_383_20193217511_6417b079ba_b.jpg",
+            "humanMean": 0.7,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 3.12,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_415_20201181371_080abe793e_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.7,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_365_20218134011_16d6faea82_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 53,
+            "afterScore": 2.82,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.4
+          },
+          {
+            "id": "farm1_444_20191882705_b8ea5cddfd_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 46,
+            "afterScore": 2.63,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              3,
+              2.5
+            ],
+            "overallScore": 1.8
+          },
+          {
+            "id": "farm1_375_20081507001_f4065c2ebe_b.jpg",
+            "humanMean": 0.4,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 53,
+            "afterScore": 2.68,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_326_19968650160_bff10ed660_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 2.85,
+            "dimensionScores": [
+              3.5,
+              2.5,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 3.1
+          },
+          {
+            "id": "farm1_272_20145124798_49cb0059af_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 48,
+            "afterScore": 2.62,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_282_20003363589_c70676151e_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 49,
+            "afterScore": 2.68,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              3,
+              2.5
+            ],
+            "overallScore": 2.1
+          },
+          {
+            "id": "farm1_346_20235642516_261514b005_b.jpg",
+            "humanMean": 0.9,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 43,
+            "afterScore": 2.92,
+            "dimensionScores": [
+              3,
+              3.5,
+              3.5,
+              3,
+              3.5
+            ],
+            "overallScore": 1.0
+          },
+          {
+            "id": "farm1_373_20159844396_b397c8045c_b.jpg",
+            "humanMean": 0.85,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 68,
+            "afterScore": 3.93,
+            "dimensionScores": [
+              4,
+              4,
+              4.5,
+              4,
+              4.5
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_268_20088423236_f63d12b2a5_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 68,
+            "afterScore": 3.95,
+            "dimensionScores": [
+              4,
+              4,
+              4.5,
+              4,
+              4.5
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_383_19649040604_1a88045cdc_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 2.88,
+            "dimensionScores": [
+              3,
+              3.5,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_332_20205488981_64e58b131a_b.jpg",
+            "humanMean": 0.1,
+            "beforeGrade": 1,
+            "afterGrade": 3,
+            "beforeScore": 36,
+            "afterScore": 2.53,
+            "dimensionScores": [
+              2.5,
+              3,
+              2.5,
+              3,
+              3.5
+            ],
+            "overallScore": 0.7
+          },
+          {
+            "id": "farm1_383_19459572084_d4e6eca9e9_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 69,
+            "afterScore": 4.03,
+            "dimensionScores": [
+              4.5,
+              4,
+              4.5,
+              4,
+              4.5
+            ],
+            "overallScore": 2.7
+          }
+        ]
+      }
+    },
+    "historical-holdout-v2": {
+      "benchmark": "aadb-holdout-v2",
+      "model": "Qwen3.8-27B-oQ4e-mtp",
+      "sampleCount": 120,
+      "beforeEngine": "culling-auto-v4",
+      "afterEngine": "culling-auto-v4",
+      "beforeCodeSHA256": "992dfbe1b10e09832247c479b25c218dcfe99c0dfbcde19e935fab9ae4109a57",
+      "afterCodeSHA256": "8e18385ed252810f226491a77878f8e5a30afa2786db3df4ebe77e1c5c541f11",
+      "benchmarkSHA256": "15df93c12a437880ff61f3bbfd441c9cea9897c2d1f1c04a32eb61c6540f0e28",
+      "before": {
+        "count": 120,
+        "spearman": 0.718749978197314,
+        "clearPairCount": 4169,
+        "clearPairTies": 71,
+        "clearPairAccuracy": 0.8717917965939074,
+        "topK": 24,
+        "topPrecision": 0.6373456790123456,
+        "highCount": 40,
+        "lowCount": 34,
+        "selectedCount": 45,
+        "highRecallAt4Stars": 0.75,
+        "selectionPrecision": 0.6666666666666666,
+        "lowPromotionRate": 0.029411764705882353,
+        "highDeletionCount": 0,
+        "gradeCounts": {
+          "-1": 0,
+          "1": 5,
+          "2": 45,
+          "3": 25,
+          "4": 39,
+          "5": 6
+        },
+        "coverage": 1.0,
+        "spearman95CI": [
+          0.6153315137093402,
+          0.7972811490776004
+        ]
+      },
+      "beforeEvaluationMode": "full-production-inference",
+      "afterEvaluationMode": "fixed-input-production-formula-replay",
+      "after": {
+        "count": 120,
+        "spearman": 0.7063845849611143,
+        "clearPairCount": 4169,
+        "clearPairTies": 41,
+        "clearPairAccuracy": 0.8643559606620292,
+        "topK": 24,
+        "topPrecision": 0.638888888888889,
+        "highCount": 40,
+        "lowCount": 34,
+        "selectedCount": 47,
+        "highRecallAt4Stars": 0.775,
+        "selectionPrecision": 0.6595744680851063,
+        "lowPromotionRate": 0.029411764705882353,
+        "highDeletionCount": 0,
+        "gradeCounts": {
+          "-1": 0,
+          "1": 0,
+          "2": 7,
+          "3": 66,
+          "4": 44,
+          "5": 3
+        },
+        "coverage": 1.0,
+        "spearman95CI": [
+          0.593607427036854,
+          0.787424112297557
+        ]
+      },
+      "afterChecks": {
+        "coverage": true,
+        "spearman": true,
+        "clearPairAccuracy": true,
+        "topPrecision": true,
+        "highRecallAt4Stars": true,
+        "lowPromotionRate": true,
+        "highDeletionCount": true,
+        "finished": true
+      },
+      "afterPassed": true,
+      "pairedDelta95CI": {
+        "spearman": [
+          -0.04547070188110891,
+          0.018142128624996312
+        ],
+        "highRecallAt4Stars": [
+          0.0,
+          0.08333333333333337
+        ],
+        "selectionPrecision": [
+          -0.05957446808510636,
+          0.04444444444444451
+        ],
+        "lowPromotionRate": [
+          0.0,
+          0.0
+        ],
+        "topPrecision": [
+          -0.09722222222222221,
+          0.08333333333333337
+        ]
+      },
+      "transitions": {
+        "highRecovered": [
+          "farm1_288_20106738845_3c230b1a80_b.jpg"
+        ],
+        "highLost": [],
+        "lowNewlyPromoted": [],
+        "lowNoLongerPromoted": [],
+        "middleNewlySelected": [
+          "farm1_331_20129374226_41a15a7bac_b.jpg",
+          "farm1_386_20189395322_4e0eccdefe_b.jpg"
+        ],
+        "middleNoLongerSelected": [
+          "farm1_371_20209795345_611bc24d82_b.jpg"
+        ]
+      },
+      "bootstrap": "1000 paired image-level samples, seed 20261027; not independent photo-pair trials",
+      "beforeChecks": {
+        "coverage": true,
+        "spearman": true,
+        "clearPairAccuracy": true,
+        "topPrecision": true,
+        "highRecallAt4Stars": true,
+        "lowPromotionRate": true,
+        "highDeletionCount": true,
+        "finished": true
+      },
+      "beforePassed": true,
+      "diagnostics": {
+        "dimensionSpearman": [
+          0.6794219109731968,
+          0.5482718076783988,
+          0.6743033198639292,
+          0.5577200751115481,
+          0.6264061783477763
+        ],
+        "fiveDimensionMeanSpearman": 0.6747548037777977,
+        "overallSpearman": 0.6662360436940771,
+        "gradeChanges": [
+          {
+            "id": "farm1_279_20203662862_8ff098779e_b.jpg",
+            "humanMean": 0.8,
+            "beforeGrade": 5,
+            "afterGrade": 4,
+            "beforeScore": 85,
+            "afterScore": 4.3,
+            "dimensionScores": [
+              4.5,
+              4,
+              4.5,
+              4.5,
+              4
+            ],
+            "overallScore": 4.3
+          },
+          {
+            "id": "farm1_262_19984107255_b347387de3_b.jpg",
+            "humanMean": 0.8,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 49,
+            "afterScore": 2.63,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm4_3681_20110723245_eb33e4a2e5_b.jpg",
+            "humanMean": 0.417,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 54,
+            "afterScore": 2.78,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              2.5,
+              3
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_491_20106889231_bf8044598d_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.77,
+            "dimensionScores": [
+              3.5,
+              3,
+              2.5,
+              3,
+              2.5
+            ],
+            "overallScore": 2.1
+          },
+          {
+            "id": "farm1_330_19983139972_235174f1a2_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 49,
+            "afterScore": 2.68,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              3,
+              2.5
+            ],
+            "overallScore": 2.1
+          },
+          {
+            "id": "farm1_364_19375704533_19f433b19f_b.jpg",
+            "humanMean": 0.75,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 3.13,
+            "dimensionScores": [
+              4,
+              2.5,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_355_20180456301_762ef742a2_b.jpg",
+            "humanMean": 0.1,
+            "beforeGrade": 1,
+            "afterGrade": 2,
+            "beforeScore": 31,
+            "afterScore": 2.4,
+            "dimensionScores": [
+              2,
+              3,
+              2.5,
+              3.5,
+              3
+            ],
+            "overallScore": 0.4
+          },
+          {
+            "id": "farm1_289_20112650715_dd3a1c70f1_b.jpg",
+            "humanMean": 0.1,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 3.12,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_334_20147982912_271f83a4bf_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 47,
+            "afterScore": 2.98,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              3,
+              3.5
+            ],
+            "overallScore": 1.4
+          },
+          {
+            "id": "farm1_293_20179990945_1aa78982c2_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 54,
+            "afterScore": 2.98,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 2.4
+          },
+          {
+            "id": "farm1_331_20129374226_41a15a7bac_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 68,
+            "afterScore": 3.8,
+            "dimensionScores": [
+              4,
+              4,
+              4,
+              4,
+              4
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_340_20184399195_542c401b29_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 1,
+            "afterGrade": 3,
+            "beforeScore": 36,
+            "afterScore": 2.53,
+            "dimensionScores": [
+              2.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 0.7
+          },
+          {
+            "id": "farm1_292_20113399322_a9144d46bb_b.jpg",
+            "humanMean": 0.2,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 52,
+            "afterScore": 2.73,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              3,
+              2.5
+            ],
+            "overallScore": 2.4
+          },
+          {
+            "id": "farm1_476_20160588545_02ebd1ce97_b.jpg",
+            "humanMean": 0.1,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 52,
+            "afterScore": 2.67,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_550_19546140623_508e58cf3a_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 5,
+            "afterGrade": 4,
+            "beforeScore": 85,
+            "afterScore": 4.28,
+            "dimensionScores": [
+              4.5,
+              4,
+              4,
+              4.5,
+              4.5
+            ],
+            "overallScore": 4.2
+          },
+          {
+            "id": "farm1_255_19986518659_ebca86e75c_b.jpg",
+            "humanMean": 0.2,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 48,
+            "afterScore": 2.53,
+            "dimensionScores": [
+              3,
+              2.5,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_354_20017131428_0e6d2126e1_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 51,
+            "afterScore": 2.65,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.4
+          },
+          {
+            "id": "farm1_324_20138550900_2b6ae1806e_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 56,
+            "afterScore": 2.73,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.9
+          },
+          {
+            "id": "farm1_303_20085909276_1b82963d19_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.57,
+            "dimensionScores": [
+              3,
+              2.5,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.4
+          },
+          {
+            "id": "farm1_395_19442041344_35b9c0335c_b.jpg",
+            "humanMean": 0.55,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 3.25,
+            "dimensionScores": [
+              4,
+              3,
+              3.5,
+              3.5,
+              3
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_309_19807746829_efddb45587_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 2.98,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.9
+          },
+          {
+            "id": "farm4_3667_19581520833_afcd705bc4_b.jpg",
+            "humanMean": 0.75,
+            "beforeGrade": 5,
+            "afterGrade": 4,
+            "beforeScore": 87,
+            "afterScore": 4.25,
+            "dimensionScores": [
+              4.5,
+              4,
+              4,
+              4,
+              4.5
+            ],
+            "overallScore": 4.5
+          },
+          {
+            "id": "farm1_339_19549261143_e0eae88975_b.jpg",
+            "humanMean": 0.55,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 50,
+            "afterScore": 2.72,
+            "dimensionScores": [
+              3.5,
+              2,
+              3.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_334_20078985989_04f5d55be8_b.jpg",
+            "humanMean": 0.188,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 2.98,
+            "dimensionScores": [
+              2.5,
+              3,
+              3,
+              3,
+              3.5
+            ],
+            "overallScore": 2.9
+          },
+          {
+            "id": "farm1_344_19990824729_56e421dc46_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 2.83,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              3,
+              2.5
+            ],
+            "overallScore": 3.0
+          },
+          {
+            "id": "farm1_386_20189395322_4e0eccdefe_b.jpg",
+            "humanMean": 0.5,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 69,
+            "afterScore": 3.57,
+            "dimensionScores": [
+              4,
+              3.5,
+              4,
+              3,
+              3.5
+            ],
+            "overallScore": 3.4
+          },
+          {
+            "id": "farm4_3728_19474856784_f4c1dd32df_b.jpg",
+            "humanMean": 0.4,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 3.03,
+            "dimensionScores": [
+              3,
+              2.5,
+              3.5,
+              3.5,
+              3
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_330_20004503588_71be17e9d7_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 55,
+            "afterScore": 2.85,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              3,
+              3
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_258_19534667153_d3b0158686_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 3.25,
+            "dimensionScores": [
+              3.5,
+              3,
+              3.5,
+              4,
+              3
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_384_19496244454_c0e9ccfdec_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 3.27,
+            "dimensionScores": [
+              3,
+              3.5,
+              3,
+              4,
+              3.5
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_384_19376208153_50d6350b2f_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 56,
+            "afterScore": 2.8,
+            "dimensionScores": [
+              2,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_339_20086253882_d50bac6236_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 56,
+            "afterScore": 3.02,
+            "dimensionScores": [
+              3,
+              3,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_366_19556502613_5437a8ce4d_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 49,
+            "afterScore": 2.63,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_381_19662537723_d89a53db58_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 54,
+            "afterScore": 3.03,
+            "dimensionScores": [
+              2.5,
+              3.5,
+              2.5,
+              4,
+              3.5
+            ],
+            "overallScore": 2.2
+          },
+          {
+            "id": "farm1_436_19514141824_80e7c3f3f3_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 54,
+            "afterScore": 2.97,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_391_20211364171_d7bc0f5507_b.jpg",
+            "humanMean": 0.312,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 55,
+            "afterScore": 3.05,
+            "dimensionScores": [
+              3,
+              3.5,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_521_20184217866_848e641898_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 1,
+            "afterGrade": 2,
+            "beforeScore": 23,
+            "afterScore": 1.65,
+            "dimensionScores": [
+              0.5,
+              2.5,
+              2.5,
+              2.5,
+              1.5
+            ],
+            "overallScore": 0.4
+          },
+          {
+            "id": "farm1_356_20069976862_d95d6a9e5d_b.jpg",
+            "humanMean": 0.7,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 3.03,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_440_20156064565_8980a8286b_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 47,
+            "afterScore": 2.65,
+            "dimensionScores": [
+              2.5,
+              3.5,
+              2,
+              3,
+              3
+            ],
+            "overallScore": 1.9
+          },
+          {
+            "id": "farm1_504_20052167966_dd5f6854d2_b.jpg",
+            "humanMean": 0.55,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 58,
+            "afterScore": 2.57,
+            "dimensionScores": [
+              3,
+              2.5,
+              2.5,
+              2,
+              2
+            ],
+            "overallScore": 3.4
+          },
+          {
+            "id": "farm1_357_19806425509_bcd6381b9d_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 51,
+            "afterScore": 2.72,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              3,
+              2.5
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_353_20173544006_965509bc09_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 1,
+            "afterGrade": 2,
+            "beforeScore": 31,
+            "afterScore": 2.47,
+            "dimensionScores": [
+              2.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 0.3
+          },
+          {
+            "id": "farm1_288_20106738845_3c230b1a80_b.jpg",
+            "humanMean": 0.65,
+            "beforeGrade": 3,
+            "afterGrade": 4,
+            "beforeScore": 69,
+            "afterScore": 4.02,
+            "dimensionScores": [
+              4.5,
+              4,
+              4.5,
+              4,
+              4.5
+            ],
+            "overallScore": 2.6
+          },
+          {
+            "id": "farm1_301_19896811558_dace84443f_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 3.03,
+            "dimensionScores": [
+              3,
+              3,
+              3.5,
+              3,
+              3
+            ],
+            "overallScore": 2.7
+          },
+          {
+            "id": "farm1_371_20209795345_611bc24d82_b.jpg",
+            "humanMean": 0.6,
+            "beforeGrade": 4,
+            "afterGrade": 3,
+            "beforeScore": 70,
+            "afterScore": 3.37,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 3.7
+          },
+          {
+            "id": "farm1_362_20289223541_7069b7a5cd_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 2.88,
+            "dimensionScores": [
+              2.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.8
+          },
+          {
+            "id": "farm1_267_19950703289_5495764a28_b.jpg",
+            "humanMean": 0.55,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 52,
+            "afterScore": 2.8,
+            "dimensionScores": [
+              3.5,
+              3,
+              3,
+              2.5,
+              2.5
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_342_19511016973_65619fbda7_b.jpg",
+            "humanMean": 0.25,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 2.75,
+            "dimensionScores": [
+              3,
+              3,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "overallScore": 3.0
+          },
+          {
+            "id": "farm1_376_20152155476_09fa787673_b.jpg",
+            "humanMean": 0.35,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 2.78,
+            "dimensionScores": [
+              3,
+              2,
+              3,
+              3,
+              2.5
+            ],
+            "overallScore": 3.2
+          },
+          {
+            "id": "farm1_443_20083983330_4d07215f9d_b.jpg",
+            "humanMean": 0.4,
+            "beforeGrade": 1,
+            "afterGrade": 2,
+            "beforeScore": 33,
+            "afterScore": 2.48,
+            "dimensionScores": [
+              3,
+              2.5,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 0.4
+          },
+          {
+            "id": "farm1_335_20168141691_fdae33801d_b.jpg",
+            "humanMean": 0.45,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 3.22,
+            "dimensionScores": [
+              3.5,
+              3.5,
+              3.5,
+              3,
+              3.5
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_349_20275795721_5ba0da5b48_b.jpg",
+            "humanMean": 0.2,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 52,
+            "afterScore": 2.8,
+            "dimensionScores": [
+              2.5,
+              3,
+              3,
+              3,
+              3
+            ],
+            "overallScore": 2.3
+          },
+          {
+            "id": "farm1_265_20139752776_f4483466d0_b.jpg",
+            "humanMean": 0.65,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 57,
+            "afterScore": 3.17,
+            "dimensionScores": [
+              3,
+              3.5,
+              3,
+              3.5,
+              3.5
+            ],
+            "overallScore": 2.5
+          },
+          {
+            "id": "farm1_356_20113161942_85e6c07a77_b.jpg",
+            "humanMean": 0.3,
+            "beforeGrade": 2,
+            "afterGrade": 3,
+            "beforeScore": 59,
+            "afterScore": 3.07,
+            "dimensionScores": [
+              3,
+              3,
+              3,
+              3.5,
+              3
+            ],
+            "overallScore": 2.9
+          }
+        ]
+      }
+    }
+  }
+}

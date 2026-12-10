@@ -1,0 +1,33 @@
+{
+  "integratedAtUTC": "2026-10-28T04:09:57.466443+00:00",
+  "adoptionDecisionSHA256": "174eb4b2f5bdb1efba2e7ebf62c3839097b29a40d21f8cdd535fa4b55b18a89f",
+  "mainSourceMatchesFrozenCandidate": true,
+  "preservedPreviousFiles": ".build/benchmarks/culling-holistic-20261028/before-integration",
+  "changedFiles": [
+    "Sources/MediaMemoryApp/CullingViewModel.swift",
+    "Sources/MediaMemoryApp/Views/CullingScoreDetailsView.swift",
+    "Sources/MediaMemoryApp/Views/CullingWorkspace.swift",
+    "Sources/MediaMemoryCore/Culling/CullingStore.swift",
+    "Sources/MediaMemoryCore/Culling/CullingScoring.swift",
+    "Sources/MediaMemoryCore/Culling/CullingPhotoBatchAnalyzer.swift",
+    "Sources/MediaMemoryCore/Culling/CullingMediaInspector.swift",
+    "Sources/MediaMemoryCore/Culling/CullingLearnedScoring.swift",
+    "Sources/MediaMemoryCore/Culling/CullingModels.swift",
+    "Sources/MediaMemoryCore/Culling/CullingAutoAnalyzer.swift",
+    "Sources/MediaMemoryCore/Culling/CullingDetailReview.swift",
+    "Sources/MediaMemoryCore/Resources/culling-aesthetics-v1.json",
+    "Tests/MediaMemoryAppTests/CullingProgressTests.swift",
+    "Tests/MediaMemoryAppTests/CullingScoreDetailsPreviewTests.swift",
+    "Tests/MediaMemoryCoreTests/CullingDetailReviewTests.swift",
+    "Tests/MediaMemoryCoreTests/CullingLearnedScoringTests.swift",
+    "Tests/MediaMemoryCoreTests/CullingAutomaticStoreTests.swift",
+    "Packaging/Info.plist",
+    "Scripts/culling_benchmark.py",
+    "README.md",
+    "docs/architecture.md",
+    "docs/culling-scoring.md",
+    "docs/privacy.md",
+    "docs/user-guide.md",
+    "docs/culling-design.md"
+  ]
+}

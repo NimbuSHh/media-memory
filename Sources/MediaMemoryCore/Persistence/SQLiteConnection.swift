@@ -45,6 +45,34 @@ final class SQLiteConnection {
         }
     }
 
+    /// SQLite's backup API includes committed WAL pages in a consistent snapshot.
+    /// The destination is created exclusively by the caller's unique migration name.
+    func backup(to url: URL) throws {
+        guard let handle, !FileManager.default.fileExists(atPath: url.path) else {
+            throw SQLiteFailure(operation: "backup", message: "备份目标已存在或数据库已关闭。")
+        }
+        do {
+            let destination = try SQLiteConnection(url: url)
+            try destination.execute("PRAGMA synchronous = FULL")
+            guard let target = destination.handle,
+                  let backup = sqlite3_backup_init(target, "main", handle, "main") else {
+                throw SQLiteFailure(operation: "backup", message: "无法启动一致性备份。")
+            }
+            let step = sqlite3_backup_step(backup, -1)
+            let finish = sqlite3_backup_finish(backup)
+            guard step == SQLITE_DONE, finish == SQLITE_OK else {
+                throw SQLiteFailure(operation: "backup", message: "一致性备份未完成（\(step)/\(finish)）。")
+            }
+            let check = try destination.prepare("PRAGMA quick_check")
+            guard try check.step(), check.text(at: 0) == "ok" else {
+                throw SQLiteFailure(operation: "backup", message: "备份完整性校验失败。")
+            }
+        } catch {
+            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+            throw error
+        }
+    }
+
     func execute(_ sql: String) throws {
         guard let handle else {
             throw SQLiteFailure(operation: "execute", message: "数据库已经关闭")

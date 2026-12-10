@@ -1,0 +1,32 @@
+{
+  "decidedAtUTC": "2026-10-28T04:10:24.802693+00:00",
+  "adopt": true,
+  "primaryPassed": true,
+  "failedConditions": [],
+  "comparisonSHA256": "174eb4b2f5bdb1efba2e7ebf62c3839097b29a40d21f8cdd535fa4b55b18a89f",
+  "freezeSHA256": "aad4faf1c252e8a4f940416746c7c10048910ceebf318e3f58c222cd66e2aa7a",
+  "installedProductChanged": true,
+  "deployment": {
+    "installedAtUTC": "2026-10-28T04:10:12.713166+00:00",
+    "application": "/Applications/Media Memory.app",
+    "version": "0.3.13",
+    "build": "24",
+    "engine": "culling-auto-v7",
+    "scoringVersion": "learned-photo-aesthetics-v1",
+    "candidateCodeSHA256": "bc9b3e93b7d772ca3e7f625d7f271d3f7b8975f36c8dce5587410234d2130cfd",
+    "mainSourceMatchesFrozenCandidate": true,
+    "installedAndStagedAppFilesMatchDMG": true,
+    "strictSignatureVerified": true,
+    "dmg": ".build/releases/Media-Memory-0.3.13-arm64.dmg",
+    "dmgSHA256": "0622687256d12ee661cd3d6d91a84282e47a4ee0087eabf8f2025b86a484def5",
+    "userProcessesStopped": false,
+    "applicationLaunched": false,
+    "productionDatabaseTouched": false,
+    "published": false,
+    "commitCreated": false,
+    "adoptionDecisionSHA256": "174eb4b2f5bdb1efba2e7ebf62c3839097b29a40d21f8cdd535fa4b55b18a89f"
+  },
+  "holdoutUsedForTuning": false,
+  "technicalAmendmentDisclosed": true,
+  "repeatInterpretation": "Same-photo inference repeatability only; not a second independent photo set."
+}

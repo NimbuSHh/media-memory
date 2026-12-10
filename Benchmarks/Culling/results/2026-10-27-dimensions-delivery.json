@@ -1,0 +1,23 @@
+{
+  "installedAtUTC": "2026-10-27T10:13:28.041407+00:00",
+  "previous": {
+    "version": "0.3.9",
+    "build": "20",
+    "binarySHA256": "f992d85284af36b5cac175414d7a96b690127c77331735cef4f909d72b20fd35"
+  },
+  "installed": {
+    "version": "0.3.10",
+    "build": "21",
+    "binarySHA256": "71371aac5709b5769f27e8f6721de394038da411470436dc64811f93313ddf52"
+  },
+  "backup": ".build/benchmarks/culling-dimensions-20261027/installed-app-0.3.9-20-backup",
+  "engine": "culling-auto-v4",
+  "scoringPromptChanged": false,
+  "userAppProcessStopped": false,
+  "qualityCandidatesAccepted": false,
+  "tests": {
+    "swiftPassed": 161,
+    "swiftSkipped": 5,
+    "pythonPassed": 12
+  }
+}

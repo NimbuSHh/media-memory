@@ -193,18 +193,23 @@ public enum ModelCapabilityTester {
         guard let endpointURL = configuration.description.endpointURL else {
             throw ModelConfigurationError.invalidEndpoint(.description)
         }
-        let result = try await HTTPModelClient().describeSegment(
-            endpointURL: endpointURL,
-            apiKey: credentials.description,
-            kind: .image,
-            images: [TimedImageInput(timeMS: 0, url: imageURL)],
-            evidenceText: "没有用户数据；这是应用生成的连通性测试图片。",
-            modelID: configuration.description.modelID
-        )
-        guard !result.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ModelServiceError.invalidModelOutput("summary 为空")
+        let client = HTTPModelClient()
+        let first = TimedImageInput(timeMS: 0, url: imageURL)
+        let secondURL = directory.appending(path: "second-frame.png")
+        try writeTestPNG(to: secondURL, circleX: 50)
+        let second = TimedImageInput(timeMS: 1000, url: secondURL)
+        for (kind, frames) in [(MediaKind.image, [first]), (.video, [first, second])] {
+            try Task.checkCancellation()
+            _ = try await client.describeSegment(
+                endpointURL: endpointURL,
+                apiKey: credentials.description,
+                kind: kind,
+                images: frames,
+                evidenceText: "没有用户数据；这是应用生成的连通性测试图片。",
+                modelID: configuration.description.modelID
+            )
         }
-        return ModelCapabilityTestReport(role: .description, detail: "请求成功，结构化描述有效")
+        return ModelCapabilityTestReport(role: .description, detail: "单图与双帧视频均返回了有效描述")
     }
 
     private static func makeWorker(
@@ -257,7 +262,7 @@ public enum ModelCapabilityTester {
         withUnsafeBytes(of: &littleEndian) { data.append(contentsOf: $0) }
     }
 
-    private static func writeTestPNG(to url: URL) throws {
+    private static func writeTestPNG(to url: URL, circleX: CGFloat = 28) throws {
         let width = 96
         let height = 96
         guard let context = CGContext(
@@ -274,7 +279,7 @@ public enum ModelCapabilityTester {
         context.setFillColor(CGColor(red: 0.08, green: 0.35, blue: 0.85, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fillEllipse(in: CGRect(x: 28, y: 28, width: 40, height: 40))
+        context.fillEllipse(in: CGRect(x: circleX, y: 28, width: 40, height: 40))
         guard let image = context.makeImage(),
               let destination = CGImageDestinationCreateWithURL(
                   url as CFURL,

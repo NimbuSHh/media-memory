@@ -1,0 +1,24 @@
+{
+  "verifiedAtUTC": "2026-10-28T03:54:53.265012+00:00",
+  "sourceMatchesFreeze": true,
+  "strictSignatureValid": true,
+  "embeddedParameterSHA256": "13b57b21d4911e0fcac2fd0c086d6bf91fcde22408ecf7fd1c68826a25813ee0",
+  "dmgFilesMatchStagedApp": true,
+  "version": "0.3.13",
+  "build": "24",
+  "dmgSHA256": "0622687256d12ee661cd3d6d91a84282e47a4ee0087eabf8f2025b86a484def5",
+  "appBinarySHA256": "e4a53d8eee5cb7055cd9d3172fb1d7c89fb5db96473e902998000de89b1724b1",
+  "appFiles": {
+    "Contents/Info.plist": "37213ea084fc15e1c7748cf1aa48d6cd297177f8be32f54508c71dd9c946706b",
+    "Contents/_CodeSignature/CodeResources": "ef3694ff0f4fd0c6ecf929fdbb261393943139d9e64fe370fd64bd59dd53682f",
+    "Contents/MacOS/MediaMemory": "e4a53d8eee5cb7055cd9d3172fb1d7c89fb5db96473e902998000de89b1724b1",
+    "Contents/MacOS/media-memory-mcp": "70172910d7e8d7400d4a9495097248641b67f11dbe6a0de8f3fdc4cff65e53a0",
+    "Contents/Resources/AppIcon.icns": "02728fcc40e645122d9049f51d74ded464ea7b676b98594b11b2d05ab02025c2",
+    "Contents/Resources/MediaMemory_MediaMemoryCore.bundle/Contents/Info.plist": "f61440866e80e1b6f567dc34c17a9fd76341ca8fd5d70bf36313a6d99c679be4",
+    "Contents/Resources/MediaMemory_MediaMemoryCore.bundle/Contents/Resources/culling-aesthetics-v1.json": "13b57b21d4911e0fcac2fd0c086d6bf91fcde22408ecf7fd1c68826a25813ee0",
+    "Contents/Resources/MediaMemory_MediaMemoryCore.bundle/Contents/Resources/media_worker.py": "47476a1cc4cd941837bd8de21686663c37e4fe4db2329c4d9312ef346f8d338b",
+    "Contents/Resources/MediaMemory_MediaMemoryCore.bundle/Contents/Resources/default-models.json": "6cdf6fe21d5d21f08a9c0085f1ef11c7cfdfcd9f77f81e8dd9c3fdbe2bb0cfb8"
+  },
+  "applicationLaunched": false,
+  "productionDatabaseTouched": false
+}

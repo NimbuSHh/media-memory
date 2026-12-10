@@ -1,0 +1,138 @@
+{
+  "preparedAtUTC": "2026-10-28T03:56:07.703106+00:00",
+  "requiresDecisionAdoptTrue": true,
+  "freezeSHA256": "aad4faf1c252e8a4f940416746c7c10048910ceebf318e3f58c222cd66e2aa7a",
+  "changes": [
+    {
+      "path": "Sources/MediaMemoryApp/CullingViewModel.swift",
+      "expectedCurrentSHA256": "833887dd86e02b6f6246d4984beecf0514af2936567dbae85f171b8ca036da72",
+      "candidateSHA256": "95acfb48be083705e788fff8bf8046e168ca5df48a5c7930205a9a864f399bcc"
+    },
+    {
+      "path": "Sources/MediaMemoryApp/Views/CullingScoreDetailsView.swift",
+      "expectedCurrentSHA256": "b140530cc73034faf7c22b207c388079b4a3036f7ad29c230af56b4e3c3a6e3a",
+      "candidateSHA256": "6f8990ce753cf76550a6b2fdea2cb8f6bfe7f2ee0b5108b174593db40636ea6a"
+    },
+    {
+      "path": "Sources/MediaMemoryApp/Views/CullingWorkspace.swift",
+      "expectedCurrentSHA256": "aae83c5c04ddea6f0b9a22c7dbc0002ad6d80f4794a77886da0acdcaee95dcbd",
+      "candidateSHA256": "5aa3eaa5f2bc807ab2eca302ae6f7614c050361b4b9243bcde0e0419c6200ab7"
+    },
+    {
+      "path": "Sources/MediaMemoryCore/Culling/CullingStore.swift",
+      "expectedCurrentSHA256": "331c2e955354664c98b97f3d7e4fd8d830f3764ed65922309ad474f8bd7b0482",
+      "candidateSHA256": "75abad1dcb2f35a675819910fdc02570022d1dd2495d1197e2b95f4e0f8cb465"
+    },
+    {
+      "path": "Sources/MediaMemoryCore/Culling/CullingScoring.swift",
+      "expectedCurrentSHA256": "7468ec271b0ad71469db5f6a4262949c72a681920db30976239386ae1a4f1747",
+      "candidateSHA256": "03d0b8a42807cafb2ca5b6b9c7bbf9c7b08ecd850e534b479e705e7ead40ebbb"
+    },
+    {
+      "path": "Sources/MediaMemoryCore/Culling/CullingPhotoBatchAnalyzer.swift",
+      "expectedCurrentSHA256": "081a41591a63722d59b9d927465864a793b5f036bcf6019841788c19d2eef5f2",
+      "candidateSHA256": "e307d4a85833e076854429444b58aeaeec584489fae6e64c2cfc93187da70659"
+    },
+    {
+      "path": "Sources/MediaMemoryCore/Culling/CullingMediaInspector.swift",
+      "expectedCurrentSHA256": "9286a51a8b0370724fd724f027d4cbd80ed34bb3c1d2efd609c3e3bdbe94b087",
+      "candidateSHA256": "1f41aa68ecbee6253b30457b8568ae8e0f69946277d8ef514ce085efb2c39794"
+    },
+    {
+      "path": "Sources/MediaMemoryCore/Culling/CullingLearnedScoring.swift",
+      "expectedCurrentSHA256": null,
+      "candidateSHA256": "020684e9cb1ec8c8cb8af9e909339d48680466c983c5ee61409e26563d321eb7"
+    },
+    {
+      "path": "Sources/MediaMemoryCore/Culling/CullingModels.swift",
+      "expectedCurrentSHA256": "798b2407d13173bf39f4093477273bf6f91da2135eb648b83d133c7d8608f5ee",
+      "candidateSHA256": "5f9367ce9776a14fa12ee177fffd8f33959efa0b4d96fbe78439a83b75aeb3c9"
+    },
+    {
+      "path": "Sources/MediaMemoryCore/Culling/CullingAutoAnalyzer.swift",
+      "expectedCurrentSHA256": "4fe3ee60d7060df8f88045aea7c90f60e0d5c7646bda793dc2c2b5a60c454fff",
+      "candidateSHA256": "18774f39d8d2bdbe6580d1a3c0b1eb6d0ac773b2c34a8597767108a8acc2f743"
+    },
+    {
+      "path": "Sources/MediaMemoryCore/Culling/CullingDetailReview.swift",
+      "expectedCurrentSHA256": "300103cd42abec21dbfcd08862abeb1e6fba942aff2d65c4e8b6622c2493f487",
+      "candidateSHA256": "9b483f7d7e83eaea127dbcc726e02e0973b62346fe40d306fcfe8326b6baacd2"
+    },
+    {
+      "path": "Sources/MediaMemoryCore/Resources/culling-aesthetics-v1.json",
+      "expectedCurrentSHA256": null,
+      "candidateSHA256": "13b57b21d4911e0fcac2fd0c086d6bf91fcde22408ecf7fd1c68826a25813ee0"
+    },
+    {
+      "path": "Tests/MediaMemoryAppTests/CullingProgressTests.swift",
+      "expectedCurrentSHA256": "c5333cb1ebddde4350872ada930161ec6af38a7d8fcca6af9be203933475ec57",
+      "candidateSHA256": "2e80817f74d267dcef9c46cb3e75c5b240da01ba92cf0fc05bfe49841ef0662b"
+    },
+    {
+      "path": "Tests/MediaMemoryAppTests/CullingScoreDetailsPreviewTests.swift",
+      "expectedCurrentSHA256": "b81a3216f66d7195f628a0b43d4ab8fbc4b25a65775f223f764052412a8d1f5d",
+      "candidateSHA256": "fe04c92017841080bb7dc9c8c5b20658085595b0752f0b471792f4c32be29b86"
+    },
+    {
+      "path": "Tests/MediaMemoryCoreTests/CullingDetailReviewTests.swift",
+      "expectedCurrentSHA256": "e001714589b9126f038bdc4eb47dc66339f564a70426a46c757f8c39ee17f000",
+      "candidateSHA256": "659f5f9f73cf6c3771e8ba3e14fcd35d5bd8a4da86ccb5311558960cfd7b3f65"
+    },
+    {
+      "path": "Tests/MediaMemoryCoreTests/CullingLearnedScoringTests.swift",
+      "expectedCurrentSHA256": null,
+      "candidateSHA256": "b195131b54a763c7ff832c3243cd01348fbf63782be0e270ea313f4dcd26207f"
+    },
+    {
+      "path": "Tests/MediaMemoryCoreTests/CullingAutomaticStoreTests.swift",
+      "expectedCurrentSHA256": "0d28acdea2ecd6fc23254ee730cd7f02de27e9a3624f3e0808693ab4712e407c",
+      "candidateSHA256": "37c382b2238645cf4881334060dbf318f3a164659d797f53e803865f00bb4d69"
+    },
+    {
+      "path": "Packaging/Info.plist",
+      "expectedCurrentSHA256": "110c7bbdf86092cf7d26c7ce6b665d2abca7f832dcb4a595ee058c3c5f6974b4",
+      "candidateSHA256": "38330b359346523a7fa1fc57dd064a703497a8075464a5f40fd2281769d979b0"
+    },
+    {
+      "path": "Scripts/culling_benchmark.py",
+      "expectedCurrentSHA256": "de21906fa5cf7b02edcf06a54db4cf6d815d3241f48c123e6d766f1cedab26ca",
+      "candidateSHA256": "a9e189caaf0dada91dad53788977ce027e42a47b450ae3ea0b2866d00e2d9b23"
+    },
+    {
+      "path": "README.md",
+      "expectedCurrentSHA256": "65af1bf6385b96dbca8608c9771911508d4b47c7f829dd12fa5b54bed07a644e",
+      "candidateSHA256": "f74eefadd6f7c53762e512766ebd257dd5c85894377c59a3f186e57dc8a1e3ee",
+      "source": "staged-documentation"
+    },
+    {
+      "path": "docs/architecture.md",
+      "expectedCurrentSHA256": "7bd1ed5b81ce43e0dd7a617c5d3dde1589fdae0c451e93a4512dfa18d05525ba",
+      "candidateSHA256": "9d5692a5588c14db192c443eca4c92bdfa7762f9a6bd7800bfe01458d304808f",
+      "source": "staged-documentation"
+    },
+    {
+      "path": "docs/culling-scoring.md",
+      "expectedCurrentSHA256": "90646365ee6e6cad70bdb1ef7c04c28e2317d3a88cb84f3b8b1b5f1c4de34ada",
+      "candidateSHA256": "c7891efca32e9ae27372a69920fbbf1da6a126275dc30bb2b615b8bbd086c757",
+      "source": "staged-documentation"
+    },
+    {
+      "path": "docs/privacy.md",
+      "expectedCurrentSHA256": "1b032f3b2d1e8defe64ecbcbaeaa38568cb919a52cc25fd3bc05805c0742825c",
+      "candidateSHA256": "9bf5e09f29972a06c8ec124f6f1dbd997ff13753b58205ea5769c90d73bb83f8",
+      "source": "staged-documentation"
+    },
+    {
+      "path": "docs/user-guide.md",
+      "expectedCurrentSHA256": "096ee2b904da1019d8e072eddaacd04660f8096cf346cdb9e8478c766a788139",
+      "candidateSHA256": "f3219de1ea1b86081951b8147a94253f5ecc03dbc6a3d1db06e6d4162c32814c",
+      "source": "staged-documentation"
+    },
+    {
+      "path": "docs/culling-design.md",
+      "expectedCurrentSHA256": "dda18e26d4d7acb94848826195197b97745c791963c910a5eed2d64eb2fe8efe",
+      "candidateSHA256": "0c9660fc2d7b8976b9018f3ea85c2e98d25b91914daf780369abba83b5d36738",
+      "source": "staged-documentation"
+    }
+  ]
+}

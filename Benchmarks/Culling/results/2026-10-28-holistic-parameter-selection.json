@@ -1,0 +1,79 @@
+{
+  "createdAtUTC": "2026-10-28T02:50:47.727961+00:00",
+  "candidate": "original-train-only linear visual predictor + learned nonnegative T/L/E/Vision/visual fusion",
+  "selectionReason": "All three held-out development batches improve rho by >.02; P40 improves each batch. Nonlinear candidate adds only about .003 overall rho while substantially enlarging the model, so no convincing advantage over this simpler candidate. Direct holistic/distribution prompts and attribute-only refits were weaker.",
+  "chosenDevelopmentMetrics": {
+    "rho": 0.74699,
+    "p20": 0.82955,
+    "p40": 0.67045,
+    "precision": 0.68553,
+    "recall": 0.76761,
+    "selected": 159,
+    "low": 0.05833
+  },
+  "developmentFoldMetrics": {
+    "h3": {
+      "baseline": {
+        "rho": 0.64243,
+        "p20": 0.63889,
+        "p40": 0.58333,
+        "precision": 0.61364,
+        "recall": 0.72973,
+        "selected": 44,
+        "low": 0.06061
+      },
+      "candidate": {
+        "rho": 0.68672,
+        "p20": 0.75,
+        "p40": 0.625,
+        "precision": 0.64103,
+        "recall": 0.67568,
+        "selected": 39,
+        "low": 0.06061
+      }
+    },
+    "h4": {
+      "baseline": {
+        "rho": 0.75197,
+        "p20": 0.85417,
+        "p40": 0.625,
+        "precision": 0.65909,
+        "recall": 0.76316,
+        "selected": 44,
+        "low": 0.09091
+      },
+      "candidate": {
+        "rho": 0.77719,
+        "p20": 0.79167,
+        "p40": 0.66667,
+        "precision": 0.69048,
+        "recall": 0.76316,
+        "selected": 42,
+        "low": 0.09091
+      }
+    },
+    "h5": {
+      "baseline": {
+        "rho": 0.72274,
+        "p20": 0.825,
+        "p40": 0.66,
+        "precision": 0.65432,
+        "recall": 0.79104,
+        "selected": 81,
+        "low": 0.07407
+      },
+      "candidate": {
+        "rho": 0.76131,
+        "p20": 0.9,
+        "p40": 0.6875,
+        "precision": 0.70513,
+        "recall": 0.8209,
+        "selected": 78,
+        "low": 0.03704
+      }
+    }
+  },
+  "recommendationCalibration": "Final cutoff targets 80% human-good recall on pooled development OOF predictions. This cutoff uses development labels and is not independent precision evidence.",
+  "resourceSHA256": "13b57b21d4911e0fcac2fd0c086d6bf91fcde22408ecf7fd1c68826a25813ee0",
+  "testStillSealed": true
+}

@@ -1,0 +1,17 @@
+{
+  "version": "0.3.12",
+  "build": "23",
+  "dmgSHA256": "20b488c47ca7253d8784a6a7961b4dfddffd8a9d41c77321c7a941f4477abf2e",
+  "appFiles": {
+    "Contents/Info.plist": "6a3a7fe3d97babb33b963ecbb71644c66ff1366b6cc1ebdf9d8413abc7356c12",
+    "Contents/_CodeSignature/CodeResources": "0ec064493c0a0b78cfce1241f47e2e326fc304b269b2de5fa0a35f7da7800773",
+    "Contents/MacOS/MediaMemory": "86acf182a2e195c3250d31bbd886dc723039618a49a14cf482f2f089d2dda48a",
+    "Contents/MacOS/media-memory-mcp": "eaa91ef3b6405d162ab60b5c7bdcb80302a34b8b3e21a28266a96159759bec51",
+    "Contents/Resources/AppIcon.icns": "02728fcc40e645122d9049f51d74ded464ea7b676b98594b11b2d05ab02025c2",
+    "Contents/Resources/MediaMemory_MediaMemoryCore.bundle/Contents/Info.plist": "f61440866e80e1b6f567dc34c17a9fd76341ca8fd5d70bf36313a6d99c679be4",
+    "Contents/Resources/MediaMemory_MediaMemoryCore.bundle/Contents/Resources/media_worker.py": "47476a1cc4cd941837bd8de21686663c37e4fe4db2329c4d9312ef346f8d338b",
+    "Contents/Resources/MediaMemory_MediaMemoryCore.bundle/Contents/Resources/default-models.json": "6cdf6fe21d5d21f08a9c0085f1ef11c7cfdfcd9f77f81e8dd9c3fdbe2bb0cfb8"
+  },
+  "packagedFilesMatchBuiltApp": true,
+  "strictSignatureVerified": true
+}

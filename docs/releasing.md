@@ -72,7 +72,9 @@ v0.1.2 已建立唯一的 `Media Memory Release Signing` 身份：私钥只在�
 ./Scripts/publish-release.sh
 ```
 
-脚本先确认 GitHub CLI 登录有效、当前 `main` 与远端提交完全一致，再执行双构建签名稳定性验证。耗时构建结束后会再次确认工作区、HEAD 与远端 main 未变化，再从 Info.plist 创建不复用的 `v<version>` tag，核对远端 tag 的 peeled commit，并上传 DMG、SHA-256、Cask 与固定迁移说明。它不会覆盖既有 tag，也不会在 Release 创建前补推未同步的 `main`；这里的“不复用”是脚本门禁，不代表仓库已经启用 GitHub Immutable Releases。
+默认命令要求本地 `main` 与远端提交完全一致。若要一并推送已审阅的发布提交，可运行 `./Scripts/publish-release.sh --push-main`。该模式要求远端当前提交是本地发布提交的祖先。
+
+两种模式都会验证两次构建的签名、生成安装包并核对远端标签。构建期间工作区、提交或远端分支发生变化时会停止。启用 `--push-main` 后，脚本在打包成功后快进推送源码，再发布标签和安装包、SHA-256 校验文件及 Homebrew 安装描述。已发布的版本不能覆盖。
 
 ## Homebrew Tap（尚未建立）
 

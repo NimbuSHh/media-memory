@@ -1,0 +1,19 @@
+{
+  "installedAtUTC": "2026-10-27T17:19:24.813914+00:00",
+  "application": "/Applications/Media Memory.app",
+  "version": "0.3.12",
+  "build": "23",
+  "engine": "culling-auto-v6",
+  "scoringVersion": "equal-mean-photo-tle-v1",
+  "candidateCodeSHA256": "c0ab2ccd98d86e6053b5900230034767684d4e4626d71860764b46d791f78c55",
+  "mainSourceMatchesFrozenCandidate": true,
+  "installedAndStagedAppFilesMatchDMG": true,
+  "strictSignatureVerified": true,
+  "dmg": ".build/releases/Media-Memory-0.3.12-arm64.dmg",
+  "dmgSHA256": "20b488c47ca7253d8784a6a7961b4dfddffd8a9d41c77321c7a941f4477abf2e",
+  "userProcessesStopped": false,
+  "applicationLaunched": false,
+  "productionDatabaseTouched": false,
+  "published": false,
+  "commitCreated": false
+}

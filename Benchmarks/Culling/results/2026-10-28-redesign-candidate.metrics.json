@@ -1,0 +1,120 @@
+{
+  "stages": {
+    "overview": {
+      "count": 200,
+      "spearman": 0.722743251593481,
+      "clearPairCount": 10837,
+      "clearPairTies": 93,
+      "clearPairAccuracy": 0.8809172280151334,
+      "topK": 40,
+      "topPrecision": 0.6085526315789473,
+      "highCount": 67,
+      "lowCount": 54,
+      "selectedCount": 81,
+      "highRecallAt4Stars": 0.7910447761194029,
+      "selectionPrecision": 0.654320987654321,
+      "lowPromotionRate": 0.07407407407407407,
+      "highDeletionCount": 0,
+      "gradeCounts": {
+        "-1": 0,
+        "1": 1,
+        "2": 14,
+        "3": 104,
+        "4": 80,
+        "5": 1
+      },
+      "coverage": 1.0,
+      "spearman95CI": [
+        0.644451565297029,
+        0.7860944277747339
+      ]
+    },
+    "final": {
+      "count": 200,
+      "spearman": 0.722743251593481,
+      "clearPairCount": 10837,
+      "clearPairTies": 93,
+      "clearPairAccuracy": 0.8809172280151334,
+      "topK": 40,
+      "topPrecision": 0.6085526315789473,
+      "highCount": 67,
+      "lowCount": 54,
+      "selectedCount": 81,
+      "highRecallAt4Stars": 0.7910447761194029,
+      "selectionPrecision": 0.654320987654321,
+      "lowPromotionRate": 0.07407407407407407,
+      "highDeletionCount": 0,
+      "gradeCounts": {
+        "-1": 0,
+        "1": 1,
+        "2": 14,
+        "3": 104,
+        "4": 80,
+        "5": 1
+      },
+      "coverage": 1.0,
+      "spearman95CI": [
+        0.644451565297029,
+        0.7860944277747339
+      ]
+    }
+  },
+  "checks": {
+    "coverage": true,
+    "spearman": true,
+    "clearPairAccuracy": true,
+    "topPrecision": true,
+    "highRecallAt4Stars": true,
+    "lowPromotionRate": true,
+    "highDeletionCount": true,
+    "finished": true
+  },
+  "passed": true,
+  "chanceReference": {
+    "clearPairAccuracy": 0.5,
+    "topPrecision": 0.2
+  },
+  "humanRankingTopOverlapReference": 0.8842105263157893,
+  "constant3StarReference": {
+    "count": 200,
+    "spearman": null,
+    "clearPairCount": 10837,
+    "clearPairTies": 10837,
+    "clearPairAccuracy": 0.5,
+    "topK": 40,
+    "topPrecision": 0.2,
+    "highCount": 67,
+    "lowCount": 54,
+    "selectedCount": 0,
+    "highRecallAt4Stars": 0.0,
+    "selectionPrecision": null,
+    "lowPromotionRate": 0.0,
+    "highDeletionCount": 0,
+    "gradeCounts": {
+      "-1": 0,
+      "1": 0,
+      "2": 0,
+      "3": 200,
+      "4": 0,
+      "5": 0
+    }
+  },
+  "benchmark": "aadb-holdout-v5",
+  "model": "Qwen3.8-27B-oQ4e-mtp",
+  "engine": "culling-auto-v6",
+  "benchmarkSHA256": "412a8cf4e9f3dd683a811927ccb5a999f0dd07e4c940b12d9ce9bd36bf62f456",
+  "codeSHA256": "c0ab2ccd98d86e6053b5900230034767684d4e4626d71860764b46d791f78c55",
+  "overviewSeconds": 540.7535177469254,
+  "detailSeconds": 79.93325114250183,
+  "detailCount": 8,
+  "evaluationMode": "full-production-inference",
+  "photoCalibrationVersions": [
+    "photo-aesthetic-blend-v1"
+  ],
+  "evaluatorSHA256": "de21906fa5cf7b02edcf06a54db4cf6d815d3241f48c123e6d766f1cedab26ca",
+  "detailTransitions": {
+    "upgraded": 0,
+    "downgraded": 0,
+    "meanScoreDelta": 0.0
+  }
+}

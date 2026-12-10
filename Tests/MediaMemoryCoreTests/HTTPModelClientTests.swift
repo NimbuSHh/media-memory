@@ -3,6 +3,30 @@ import Foundation
 import XCTest
 
 final class HTTPModelClientTests: XCTestCase {
+    func testQwen4DescriptionFromCapabilityTest() throws {
+        let content = """
+        {
+          "shapes": [{
+            "summary": "图片展示了一个纯蓝色背景，中心位置有一个白色的圆形。",
+            "visible_details": ["背景颜色为纯蓝色。", "图像中心有一个白色的圆形。", "圆形边缘清晰，无阴影或渐变。"],
+            "uncertainty": ["无法确认该图形的具体用途或来源。"]
+          }]
+        }
+        """
+        XCTAssertEqual(try VisualDescriptionOutput.decode(content), SegmentDescription(
+            summary: "图片展示了一个纯蓝色背景，中心位置有一个白色的圆形。",
+            visibleDetails: ["背景颜色为纯蓝色。", "图像中心有一个白色的圆形。", "圆形边缘清晰，无阴影或渐变。"],
+            uncertainty: ["无法确认该图形的具体用途或来源。"]
+        ))
+    }
+
+    func testQwen4WrapperRequiresOneCompleteDescription() {
+        let item = #"{"summary":"蓝底白圆","visible_details":[],"uncertainty":[]}"#
+        for body in ["[]", "[\(item),\(item)]", #"[{"summary":"蓝底白圆"}]"#] {
+            XCTAssertThrowsError(try VisualDescriptionOutput.decode(#"{"shapes":\#(body)}"#))
+        }
+    }
+
     func testCapabilityContractsDecodeProviderNeutralResponses() async throws {
         let temporary = FileManager.default.temporaryDirectory
             .appending(path: "media-memory-http-model-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -111,7 +135,7 @@ final class HTTPModelClientTests: XCTestCase {
     }
 }
 
-private final class ModelURLProtocol: URLProtocol, @unchecked Sendable {
+final class ModelURLProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var lastChatPayload: [String: Any]?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -122,6 +146,9 @@ private final class ModelURLProtocol: URLProtocol, @unchecked Sendable {
         let status: Int
         let body: String
         switch path {
+        case let path where path.hasPrefix("/scenario/"):
+            let payload = Self.decodeBody(request) ?? [:]
+            (status, body) = DescriptionScenario.respond(path: path, payload: payload)
         case "/audio":
             status = request.value(forHTTPHeaderField: "Authorization") == nil ? 200 : 400
             body = #"{"text":"ok","language":"en","duration":0.5}"#

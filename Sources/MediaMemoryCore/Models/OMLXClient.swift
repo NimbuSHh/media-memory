@@ -18,6 +18,7 @@ public struct TimedImageInput: Equatable, Sendable {
 
 public enum ModelServiceError: Error, LocalizedError, Sendable {
     case invalidEndpoint
+    case descriptionDeclined
     case invalidResponse
     case invalidModelOutput(String)
     case httpStatus(Int, String)
@@ -26,6 +27,8 @@ public enum ModelServiceError: Error, LocalizedError, Sendable {
         switch self {
         case .invalidEndpoint:
             "模型服务请求地址无效。"
+        case .descriptionDeclined:
+            "模型服务拒绝生成此画面的描述。"
         case .invalidResponse:
             "模型服务返回了无效响应。"
         case let .invalidModelOutput(message):
@@ -41,6 +44,7 @@ public enum ModelServiceError: Error, LocalizedError, Sendable {
 /// interchangeable when they implement the same request/response contract.
 public actor HTTPModelClient {
     private let session: URLSession
+    private var descriptionOptions: [DescriptionEndpoint: DescriptionOptions] = [:]
 
     public init(session: URLSession? = nil) {
         if let session {
@@ -184,7 +188,8 @@ public actor HTTPModelClient {
             ASR/OCR 证据如下（语音与画面文字以证据为准，描述中不要罗列文字清单）：
             \(evidenceText)
             只输出一个 JSON 对象，禁止输出 JSON 以外的任何文字或代码块标记。
-            形状：{"summary": string, "visible_details": string[], "uncertainty": string[]}。
+            根对象直接包含 summary（字符串）、visible_details 和 uncertainty（字符串数组）。
+            每个片段只写一份描述；没有条目时使用空数组 []。
             summary 组织片段整体叙述；visible_details 逐条描述可观察事实；
             无法确认的内容写入 uncertainty。
             """
@@ -200,7 +205,8 @@ public actor HTTPModelClient {
             OCR 证据如下（画面文字以证据为准，描述中不要罗列文字清单）：
             \(evidenceText)
             只输出一个 JSON 对象，禁止输出 JSON 以外的任何文字或代码块标记。
-            形状：{"summary": string, "visible_details": string[], "uncertainty": string[]}。
+            根对象直接包含 summary（字符串）、visible_details 和 uncertainty（字符串数组）。
+            每张图片只写一份描述；没有条目时使用空数组 []。
             summary 组织图片整体叙述；visible_details 逐条描述可观察事实；
             无法确认的内容写入 uncertainty。
             """
@@ -224,35 +230,56 @@ public actor HTTPModelClient {
             ])
         }
 
-        // oMLX 的原生 MTP 投机解码与 grammar 约束互斥（约束解码走
-        // GenerationBatch._step 路径，请求会被判 ineligible），因此 JSON
-        // 形状改由提示词约定、解析端容错兜底。enable_thinking 关闭思考：
-        // 思考 token 会让输出量翻倍，抵消投机解码的收益。
-        let payload: [String: Any] = [
-            "model": modelID,
-            "messages": [
-                [
-                    "role": "system",
-                    "content": systemPrompt
-                ],
-                ["role": "user", "content": content]
-            ],
-            "temperature": 0,
-            "max_tokens": 800,
-            "chat_template_kwargs": ["enable_thinking": false]
-        ]
+        let endpoint = DescriptionEndpoint(url: endpointURL, model: modelID)
         var request = try request(url: endpointURL, apiKey: apiKey)
         request.timeoutInterval = 600
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        let data = try await responseData(for: request)
+        var repairing = false
+        while true {
+            try Task.checkCancellation()
+            let rejected = descriptionOptions[endpoint] ?? []
+            var instructions = systemPrompt
+            if repairing {
+                instructions += """
 
-        let completion = try JSONDecoder().decode(ChatCompletionResponse.self, from: data)
-        guard let contentText = completion.choices.first?.message.content else {
-            throw ModelServiceError.invalidModelOutput("响应中没有文本内容")
+                重新根据原图与证据生成一份完整的描述。直接输出具有以下字段的 JSON：
+                {"summary":"整体画面描述","visible_details":["可观察事实"],"uncertainty":[]}
+                将示例文字替换为本次观察，只用一个对象，尽量简短。
+                """
+            }
+            var payload: [String: Any] = [
+                "model": modelID,
+                "messages": [
+                    ["role": "system", "content": instructions],
+                    ["role": "user", "content": content]
+                ],
+                (rejected.contains(.legacyTokenLimit) ? "max_completion_tokens" : "max_tokens"): repairing ? 1600 : 800
+            ]
+            if !rejected.contains(.temperature) { payload["temperature"] = 0 }
+            if !rejected.contains(.template) { payload["chat_template_kwargs"] = ["enable_thinking": false] }
+            // Keep successful oMLX requests on the fast MTP path. Ask for
+            // constrained decoding only after an actual malformed completion.
+            if repairing && !rejected.contains(.schema) {
+                payload["response_format"] = VisualDescriptionOutput.format
+            }
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            do {
+                let data = try await responseData(for: request)
+                try Task.checkCancellation()
+                return try VisualDescriptionOutput.readCompletion(data)
+            } catch let ModelServiceError.httpStatus(status, body) {
+                guard let option = DescriptionOptions.rejection(status: status, body: body, payload: payload) else {
+                    throw ModelServiceError.httpStatus(status, body)
+                }
+                descriptionOptions[endpoint, default: []].insert(option)
+            } catch let ModelServiceError.invalidModelOutput(reason) {
+                guard !repairing else {
+                    throw ModelServiceError.invalidModelOutput("模型 \(modelID) 重新生成后仍未返回有效画面描述：\(reason)")
+                }
+                repairing = true
+            }
         }
-        return try decodeDescription(from: contentText)
     }
 
     private func request(url: URL, apiKey: String) throws -> URLRequest {
@@ -277,26 +304,6 @@ public actor HTTPModelClient {
             throw ModelServiceError.httpStatus(http.statusCode, message)
         }
         return data
-    }
-
-    private func decodeDescription(from content: String) throws -> SegmentDescription {
-        let candidates = [content, Self.extractJSONObject(from: content)].compactMap { $0 }
-        for candidate in candidates {
-            guard let data = candidate.data(using: .utf8) else { continue }
-            let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
-            if let value = try? decoder.decode(SegmentDescription.self, from: data) {
-                return value
-            }
-        }
-        throw ModelServiceError.invalidModelOutput("无法解析结构化描述 JSON")
-    }
-
-    private nonisolated static func extractJSONObject(from text: String) -> String? {
-        guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start <= end else {
-            return nil
-        }
-        return String(text[start...end])
     }
 
     private nonisolated static func readFile(at url: URL) async throws -> Data {
@@ -340,6 +347,37 @@ public actor HTTPModelClient {
 
 private struct AlignmentResponse: Decodable { let items: [AlignedToken] }
 
+private struct DescriptionEndpoint: Hashable {
+    let url: URL
+    let model: String
+}
+
+private struct DescriptionOptions: OptionSet {
+    let rawValue: Int
+    static let template = Self(rawValue: 1 << 0)
+    static let temperature = Self(rawValue: 1 << 1)
+    static let legacyTokenLimit = Self(rawValue: 1 << 2)
+    static let schema = Self(rawValue: 1 << 3)
+
+    // Only negotiate parameters actually sent and explicitly rejected. Each
+    // option disappears from subsequent requests for this endpoint and model.
+    static func rejection(status: Int, body: String, payload: [String: Any]) -> Self? {
+        guard [400, 422, 501].contains(status) else { return nil }
+        let message = body.lowercased()
+        let unsupported = ["unsupported", "not supported", "does not support", "unknown",
+                           "unrecognized", "unexpected", "not permitted", "not allowed",
+                           "extra_forbidden", "only the default", "not implemented"]
+        guard unsupported.contains(where: message.contains) else { return nil }
+        for (key, option) in [("chat_template_kwargs", Self.template), ("temperature", .temperature),
+                              ("max_tokens", .legacyTokenLimit), ("response_format", .schema)]
+            where payload[key] != nil && message.contains(key) {
+            return option
+        }
+        if payload["response_format"] != nil && message.contains("json_schema") { return .schema }
+        return nil
+    }
+}
+
 private struct EmbeddingRequest: Encodable {
     struct Input: Encodable {
         let text: String
@@ -354,12 +392,4 @@ private struct EmbeddingResponse: Decodable {
     let dimension: Int?
     let vector: [Float]
     let norm: Double?
-}
-
-private struct ChatCompletionResponse: Decodable {
-    struct Choice: Decodable {
-        struct Message: Decodable { let content: String? }
-        let message: Message
-    }
-    let choices: [Choice]
 }

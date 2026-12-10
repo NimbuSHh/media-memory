@@ -1,0 +1,118 @@
+{
+  "benchmarkSHA256" : "1e80cfaa9e9a4fb91c320ea695e46760c06fe4f87b5daa7495c30ea16094d5e6",
+  "codeSHA256" : "c0ab2ccd98d86e6053b5900230034767684d4e4626d71860764b46d791f78c55",
+  "engineVersion" : "culling-auto-v6",
+  "finishedAt" : 814850254.217528,
+  "modelID" : "Qwen3.8-27B-oQ4e-mtp",
+  "overviewSeconds" : 4.950428009033203,
+  "rows" : [
+    {
+      "detailSeconds" : 12.686326026916504,
+      "failure" : "这次分析结果无法使用：细节复核引用了未提供的原尺寸区域。",
+      "final" : {
+        "analysis" : {
+          "assessmentMode" : "overview",
+          "confidence" : 0.7,
+          "coverage" : "整体预览 768×510，来源 1024×681。本轮评价构图、光色、瞬间和表达；尚未逐像素核验微焦、微抖、眼睛状态。",
+          "dimensionScores" : [
+            1.5,
+            2.5,
+            2.5
+          ],
+          "engineVersion" : "culling-auto-v6",
+          "issues" : [
+            {
+              "code" : "editorial_limitation",
+              "confidence" : 0.7,
+              "detail" : "画面整体模糊，人物面部细节不清",
+              "severity" : "info",
+              "title" : "画面整体模糊，人物面部细节不清"
+            },
+            {
+              "code" : "detail_review_pending",
+              "confidence" : 0.6,
+              "detail" : "预览提示“画面整体模糊，人物面部细节不清”；需查看原始像素，核对主体清晰度与关键细节是否影响选用。",
+              "severity" : "warning",
+              "title" : "核对主体清晰度与关键细节"
+            }
+          ],
+          "luminanceVariance" : 300.75443672839504,
+          "overallScore" : 0,
+          "perceptualHash" : 16168173786454836248,
+          "photoCalibration" : {
+            "version" : "photo-aesthetic-blend-v1",
+            "visionScore" : -0.8734791874885559
+          },
+          "ranges" : [
+
+          ],
+          "reviewRecommended" : true,
+          "score" : 1.63,
+          "scoringVersion" : "equal-mean-photo-tle-v1",
+          "strengths" : [
+            "红裙与白纱对比鲜明"
+          ]
+        },
+        "createdAt" : 814850241.525923,
+        "grade" : 2,
+        "method" : "本机视觉模型 Qwen3.8-27B-oQ4e-mtp · 成组五维评审",
+        "reason" : "优势：红裙与白纱对比鲜明；取舍：画面整体模糊，人物面部细节不清",
+        "revision" : "FBD51064-E4F0-4F64-AAC9-38F2F9B8927F",
+        "sourceFingerprint" : "625b226432fee8831ddf9d53044afe44c6166cbf05ee9c0abfa9d45177a11d50"
+      },
+      "id" : "farm1_269_19943988589_646a5d1dda_b.jpg",
+      "overview" : {
+        "analysis" : {
+          "assessmentMode" : "overview",
+          "confidence" : 0.7,
+          "coverage" : "整体预览 768×510，来源 1024×681。本轮评价构图、光色、瞬间和表达；尚未逐像素核验微焦、微抖、眼睛状态。",
+          "dimensionScores" : [
+            1.5,
+            2.5,
+            2.5
+          ],
+          "engineVersion" : "culling-auto-v6",
+          "issues" : [
+            {
+              "code" : "editorial_limitation",
+              "confidence" : 0.7,
+              "detail" : "画面整体模糊，人物面部细节不清",
+              "severity" : "info",
+              "title" : "画面整体模糊，人物面部细节不清"
+            },
+            {
+              "code" : "detail_review_pending",
+              "confidence" : 0.6,
+              "detail" : "预览提示“画面整体模糊，人物面部细节不清”；需查看原始像素，核对主体清晰度与关键细节是否影响选用。",
+              "severity" : "warning",
+              "title" : "核对主体清晰度与关键细节"
+            }
+          ],
+          "luminanceVariance" : 300.75443672839504,
+          "overallScore" : 0,
+          "perceptualHash" : 16168173786454836248,
+          "photoCalibration" : {
+            "version" : "photo-aesthetic-blend-v1",
+            "visionScore" : -0.8734791874885559
+          },
+          "ranges" : [
+
+          ],
+          "reviewRecommended" : true,
+          "score" : 1.63,
+          "scoringVersion" : "equal-mean-photo-tle-v1",
+          "strengths" : [
+            "红裙与白纱对比鲜明"
+          ]
+        },
+        "createdAt" : 814850241.525923,
+        "grade" : 2,
+        "method" : "本机视觉模型 Qwen3.8-27B-oQ4e-mtp · 成组五维评审",
+        "reason" : "优势：红裙与白纱对比鲜明；取舍：画面整体模糊，人物面部细节不清",
+        "revision" : "FBD51064-E4F0-4F64-AAC9-38F2F9B8927F",
+        "sourceFingerprint" : "625b226432fee8831ddf9d53044afe44c6166cbf05ee9c0abfa9d45177a11d50"
+      }
+    }
+  ],
+  "startedAt" : 814850236.575341
+}

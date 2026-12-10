@@ -1,0 +1,22 @@
+{
+  "frozenAtUTC": "2026-10-27T06:55:31.656039+00:00",
+  "candidate": "candidate2-v3-plus-photo-calibration",
+  "engine": "culling-auto-v4",
+  "codeSHA256": "992dfbe1b10e09832247c479b25c218dcfe99c0dfbcde19e935fab9ae4109a57",
+  "baselineCodeSHA256": "73b42e650ed5df662e30ef96050926b545c656291b1c1fe5ba45c80b0f1566cc",
+  "holdoutBenchmarkSHA256": "15df93c12a437880ff61f3bbfd441c9cea9897c2d1f1c04a32eb61c6540f0e28",
+  "holdoutQualityViewedAtFreeze": false,
+  "developmentEvaluationMode": "development-v3-response-replay with fresh production inspection and additional native model calls",
+  "developmentMetricsSHA256": {
+    "candidate2-development-a": "77b84fda9d95d0ced06aa4b151946456dd683d809cd8b888ebf83ecbdc45de0f",
+    "candidate2-development-b": "8fad2c2fb3d78f07ecb90364626fa56a6d96972cd496b7954ff46f8325a6b47e"
+  },
+  "formula": "floor((fiveDimensionScore + clamp(20 + 80 * visionScore, 0, 100)) / 2)",
+  "calibrationVersion": "photo-aesthetic-blend-v1",
+  "visionRequestRevision": 1,
+  "operatingSystem": "macOS 26.6.2 (25G83)",
+  "parametersSelectedOnKnown240Images": true,
+  "gradeThresholdsChanged": false,
+  "v3ModelPromptsChanged": false,
+  "selectionReason": "Precision improved in both known sets; recall improved or held. Previously regressed top overlap recovered; first-set top overlap fell 3 points but remained above 60%. Not all stretch goals passed; freeze without fitting individual images."
+}

@@ -1,0 +1,139 @@
+{
+  "benchmark": "aadb-holdout-v4",
+  "model": "Qwen3.8-27B-oQ4e-mtp",
+  "sampleCount": 120,
+  "beforeEngine": "culling-auto-v5",
+  "afterEngine": "culling-auto-v6",
+  "beforeCodeSHA256": "6119b0f84f519dc012662bb00dda2cef8d9021b9134771d447462749dfd3f321",
+  "afterCodeSHA256": "da8d87f092fa3219542d49cef61a32e75dc4033e8144ece8d2888a79679004a2",
+  "benchmarkSHA256": "dacc8bfe93470a2194bb3b4cfb0e481ba27e33ad019c2f0332375a519fcfd173",
+  "before": {
+    "count": 120,
+    "spearman": 0.7296841205881748,
+    "clearPairCount": 3976,
+    "clearPairTies": 33,
+    "clearPairAccuracy": 0.8771378269617707,
+    "topK": 24,
+    "topPrecision": 0.5833333333333334,
+    "highCount": 38,
+    "lowCount": 33,
+    "selectedCount": 44,
+    "highRecallAt4Stars": 0.7631578947368421,
+    "selectionPrecision": 0.6590909090909091,
+    "lowPromotionRate": 0.09090909090909091,
+    "highDeletionCount": 0,
+    "gradeCounts": {
+      "-1": 0,
+      "1": 0,
+      "2": 9,
+      "3": 67,
+      "4": 44,
+      "5": 0
+    },
+    "coverage": 1.0,
+    "spearman95CI": [
+      0.627407836071693,
+      0.8066258438466425
+    ]
+  },
+  "beforeEvaluationMode": "full-production-inference",
+  "afterEvaluationMode": "full-production-inference",
+  "after": {
+    "count": 120,
+    "spearman": 0.6982876313098383,
+    "clearPairCount": 3976,
+    "clearPairTies": 45,
+    "clearPairAccuracy": 0.8620472837022133,
+    "topK": 24,
+    "topPrecision": 0.47222222222222227,
+    "highCount": 38,
+    "lowCount": 33,
+    "selectedCount": 42,
+    "highRecallAt4Stars": 0.6578947368421053,
+    "selectionPrecision": 0.5952380952380952,
+    "lowPromotionRate": 0.09090909090909091,
+    "highDeletionCount": 0,
+    "gradeCounts": {
+      "-1": 0,
+      "1": 1,
+      "2": 7,
+      "3": 70,
+      "4": 42,
+      "5": 0
+    },
+    "coverage": 1.0,
+    "spearman95CI": [
+      0.5913980120305797,
+      0.7755108156659798
+    ]
+  },
+  "afterChecks": {
+    "coverage": true,
+    "spearman": true,
+    "clearPairAccuracy": true,
+    "topPrecision": false,
+    "highRecallAt4Stars": false,
+    "lowPromotionRate": true,
+    "highDeletionCount": true,
+    "finished": true
+  },
+  "afterPassed": false,
+  "pairedDelta95CI": {
+    "spearman": [
+      -0.07859338250879133,
+      0.014011542927383158
+    ],
+    "highRecallAt4Stars": [
+      -0.2142857142857143,
+      -0.023809523809523836
+    ],
+    "selectionPrecision": [
+      -0.13968253968253974,
+      0.015503875968992165
+    ],
+    "lowPromotionRate": [
+      0.0,
+      0.0
+    ],
+    "topPrecision": [
+      -0.20833333333333331,
+      0.04166666666666663
+    ]
+  },
+  "transitions": {
+    "highRecovered": [],
+    "highLost": [
+      "farm1_500_19556715324_cc840522aa_b.jpg",
+      "farm1_267_20177553666_806379245b_b.jpg",
+      "farm1_293_19444078323_3ccd4762d1_b.jpg",
+      "farm1_311_19649433374_418f09f532_b.jpg"
+    ],
+    "lowNewlyPromoted": [],
+    "lowNoLongerPromoted": [],
+    "middleNewlySelected": [
+      "farm1_339_19947470570_b169f88724_b.jpg",
+      "farm1_288_19808624869_81cb29cee9_b.jpg",
+      "farm1_381_20176425505_24892d3ce0_b.jpg",
+      "farm1_395_19996369251_f2bc824d0f_b.jpg"
+    ],
+    "middleNoLongerSelected": [
+      "farm1_351_20093609982_2ac03ea71f_b.jpg",
+      "farm1_309_19990279938_013dc917da_b.jpg"
+    ]
+  },
+  "bootstrap": "1000 paired image-level samples, seed 20261027; not independent photo-pair trials",
+  "comparisonSHA256": "7dcb541b0dd9591319d133b261a7ca9b69110aa2b7b65c43ab45dc6395272a26",
+  "candidateAccepted": false,
+  "predeclaredAcceptanceChecks": {
+    "complete": true,
+    "spearmanGainAtLeast0.01": false,
+    "clearPairDropAtMost0.05": true,
+    "top20DropAtMost0.05": false,
+    "precisionDropAtMost0.03": false,
+    "recallDropAtMost0.05": false,
+    "lowPromotionAtMost0.10": true,
+    "noHighDeletion": true
+  },
+  "decision": "Reject the experimental end-to-end candidate; retain production 0.3.11 and its six-visible-score mean. No candidate source integrated, no new app installed.",
+  "posthocDiagnostic": "After rejection, holding baseline model scores fixed and removing moment gave Spearman .72267 versus .72968 for six-term mean. This is diagnostic, not a new independent test or alternative selection."
+}

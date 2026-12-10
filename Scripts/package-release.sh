@@ -34,6 +34,25 @@ fi
 /bin/sh -c 'cd "$1" && /usr/bin/shasum -a 256 "$2" > "$2.sha256"' \
     sh "$release_directory" "$artifact_name"
 /usr/bin/hdiutil verify "$artifact"
+mount_directory="$(/usr/bin/mktemp -d /private/tmp/media-memory-dmg.XXXXXX)"
+mounted=false
+cleanup_mount() {
+    if [[ "$mounted" == true ]]; then
+        /usr/bin/hdiutil detach "$mount_directory" >/dev/null || return 1
+    fi
+    /bin/rmdir "$mount_directory"
+}
+trap cleanup_mount EXIT
+/usr/bin/hdiutil attach -readonly -nobrowse -mountpoint "$mount_directory" "$artifact" >/dev/null
+mounted=true
+mounted_app="$mount_directory/Media Memory.app"
+/usr/bin/codesign --verify --strict --deep "$mounted_app"
+[[ "$(/usr/bin/readlink "$mount_directory/Applications")" == "/Applications" ]]
+/usr/bin/cmp "$staging_directory/LICENSE.txt" "$mount_directory/LICENSE.txt"
+/usr/bin/cmp "$staging_directory/安装说明.txt" "$mount_directory/安装说明.txt"
+for executable in MediaMemory media-memory-mcp; do
+    /usr/bin/cmp "$application/Contents/MacOS/$executable" "$mounted_app/Contents/MacOS/$executable"
+done
 checksum_line="$(/bin/cat "$artifact.sha256")"
 checksum="${checksum_line%% *}"
 /usr/bin/sed \

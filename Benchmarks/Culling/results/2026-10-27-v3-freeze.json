@@ -1,0 +1,12 @@
+{
+  "frozenAtUTC": "2026-10-27T04:44:18.322181+00:00",
+  "candidate": "development-candidate2",
+  "engine": "culling-auto-v3",
+  "codeSHA256": "73b42e650ed5df662e30ef96050926b545c656291b1c1fe5ba45c80b0f1566cc",
+  "developmentBenchmarkSHA256": "c35414ac72f455d69626ca15d186ead9ac5f7c96cb9f517eb32249ed43fd1d3b",
+  "holdoutBenchmarkSHA256": "646cb5097a861b620dfd4c338bc10a952666abe194b95d387c026bc6bcffb118",
+  "developmentMetricsSHA256": "f29bd9e6d833221b7fc3200683de0b94e6e4f29565cbe4ac0133092e470c2839",
+  "holdoutQualityViewedAtFreeze": false,
+  "weightsAndGradeThresholdsChanged": false,
+  "selectionReason": "Fewer missed good photos and better ranking on development; 69.0% recall remains below the unchanged 70% gate. No further fitting to recover one development image. Validate on the sealed new sample."
+}

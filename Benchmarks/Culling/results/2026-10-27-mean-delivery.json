@@ -1,0 +1,26 @@
+{
+  "installedAtUTC": "2026-10-27T12:36:52.071675+00:00",
+  "installed": {
+    "version": "0.3.11",
+    "build": "22",
+    "binarySHA256": "b55e20b496c5ea53a9cd6b7a0c630e4aa6d4a2b40aa5ebc29eb7ba0345146135"
+  },
+  "previous": {
+    "version": "0.3.10",
+    "build": "21",
+    "binarySHA256": "71371aac5709b5769f27e8f6721de394038da411470436dc64811f93313ddf52"
+  },
+  "backup": ".build/benchmarks/culling-mean-20261027/installed-0.3.10-21-backup.app",
+  "installer": ".build/releases/Media-Memory-0.3.11-arm64.dmg",
+  "installerSHA256": "af04f5111fddb267aa51c6391b86d524223ec36ec2b53f085670b402107959bf",
+  "codeSHA256": "6119b0f84f519dc012662bb00dda2cef8d9021b9134771d447462749dfd3f321",
+  "scoringVersion": "equal-mean-5-v1",
+  "engine": "culling-auto-v5",
+  "swiftPassed": 163,
+  "swiftSkipped": 5,
+  "pythonPassed": 14,
+  "realModelSmokePhotos": 8,
+  "realModelSmokeFailures": 0,
+  "userProcessStopped": false,
+  "productionDatabaseWrittenByTask": false
+}
