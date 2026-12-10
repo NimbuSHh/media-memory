@@ -140,8 +140,16 @@ public actor SegmentIndexer {
         onEvent: EventHandler? = nil,
         onSourceUnavailable: SourceUnavailableHandler? = nil
     ) async throws -> IndexRunSummary {
+        _ = try await prepareQueue()
+        return try await runPreparedQueue(onEvent: onEvent, onSourceUnavailable: onSourceUnavailable)
+    }
+
+    /// Drain jobs already reconciled at startup or published by an upstream commit.
+    public func runPreparedQueue(
+        onEvent: EventHandler? = nil,
+        onSourceUnavailable: SourceUnavailableHandler? = nil
+    ) async throws -> IndexRunSummary {
         do {
-            _ = try await prepareQueue()
             var succeeded = 0
             var failed = 0
 
@@ -158,7 +166,9 @@ public actor SegmentIndexer {
                 }
                 let inputs: PreparedInputs
                 do {
-                    inputs = try await consumeInputs(for: target, onEvent: onEvent)
+                    inputs = try await PipelineTiming.measure("inputs_wait", id: target.segment.id) {
+                        try await consumeInputs(for: target, onEvent: onEvent)
+                    }
                 } catch is CancellationError {
                     try await returnToQueue(target.job.claimToken)
                     throw CancellationError()
@@ -209,12 +219,7 @@ public actor SegmentIndexer {
                 do {
                     try await sourceCache.withLocalURL(for: target.asset) { [self] _ in
                         try await process(target, inputs: inputs, onEvent: onEvent)
-                        // Keep the asset lease through downstream enqueue so a
-                        // temporarily empty job queue cannot release the source.
-                        try await database.reconcileDescribeJobs()
-                        await publish(target: target, stage: "complete", onEvent: onEvent)
                     }
-                    succeeded += 1
                 } catch is CancellationError {
                     try await returnToQueue(target.job.claimToken)
                     throw CancellationError()
@@ -244,6 +249,7 @@ public actor SegmentIndexer {
                         target.job.claimToken,
                         stage: "target_unavailable"
                     )
+                    continue
                 } catch MediaDatabaseDerivationError.staleClaim {
                     continue
                 } catch {
@@ -254,7 +260,16 @@ public actor SegmentIndexer {
                         failed += 1
                         await publish(target: target, stage: "failed", onEvent: onEvent)
                     }
+                    continue
                 }
+                // Evidence and its successor are durable even if activation fails.
+                // Surface that control-plane error; explicit recovery can retry
+                // activation without repeating successful model inference.
+                if try await database.activateReadySegmentation(assetID: target.asset.id) {
+                    await cleanupPrunedFrames()
+                }
+                succeeded += 1
+                await publish(target: target, stage: "complete", onEvent: onEvent)
             }
             try Task.checkCancellation()
             await discardPrefetch()
@@ -422,12 +437,14 @@ public actor SegmentIndexer {
     ) async throws -> URL {
         try await AsyncTimeout.run(for: .seconds(120), operationName: "提取片段音频") {
             try await self.sourceCache.withLocalURL(for: target.asset) { sourceURL in
-                try await AudioSegmentExtractor.extractWAV(
-                    assetURL: sourceURL,
-                    startMS: target.segment.startMS,
-                    endMS: target.segment.endMS,
-                    destinationURL: destination
-                )
+                try await PipelineTiming.measure("audio_extract", id: target.segment.id) {
+                    try await AudioSegmentExtractor.extractWAV(
+                        assetURL: sourceURL,
+                        startMS: target.segment.startMS,
+                        endMS: target.segment.endMS,
+                        destinationURL: destination
+                    )
+                }
             }
         }
     }
@@ -438,20 +455,22 @@ public actor SegmentIndexer {
     ) async throws -> [FrameSample] {
         try await AsyncTimeout.run(for: .seconds(120), operationName: "提取片段画面") {
             try await self.sourceCache.withLocalURL(for: target.asset) { sourceURL in
-                switch target.asset.mediaKind {
-                case .image:
-                    let sample = try await FrameExtractor.extractImageAsset(
-                        assetURL: sourceURL,
-                        destinationDirectory: destination
-                    )
-                    return [sample]
-                case .video:
-                    return try await FrameExtractor.extract(
-                        assetURL: sourceURL,
-                        startMS: target.segment.startMS,
-                        endMS: target.segment.endMS,
-                        destinationDirectory: destination
-                    )
+                try await PipelineTiming.measure("frame_extract", id: target.segment.id) {
+                    switch target.asset.mediaKind {
+                    case .image:
+                        let sample = try await FrameExtractor.extractImageAsset(
+                            assetURL: sourceURL,
+                            destinationDirectory: destination
+                        )
+                        return [sample]
+                    case .video:
+                        return try await FrameExtractor.extract(
+                            assetURL: sourceURL,
+                            startMS: target.segment.startMS,
+                            endMS: target.segment.endMS,
+                            destinationDirectory: destination
+                        )
+                    }
                 }
             }
         }
@@ -483,17 +502,21 @@ public actor SegmentIndexer {
         if let audioURL = inputs.audioURL {
             try Task.checkCancellation()
             try await stage("asr", target: target, onEvent: onEvent)
-            let transcription = try await runtime.transcribe(audioURL: audioURL)
+            let transcription = try await PipelineTiming.measure("asr", id: target.segment.id) {
+                try await runtime.transcribe(audioURL: audioURL)
+            }
             let text = transcription.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty {
                 if let language = SentenceTiming.alignerLanguage(for: transcription.language) {
                     try Task.checkCancellation()
                     try await stage("alignment", target: target, onEvent: onEvent)
-                    let tokens = try await runtime.align(
-                        audioURL: audioURL,
-                        text: text,
-                        language: language
-                    )
+                    let tokens = try await PipelineTiming.measure("alignment", id: target.segment.id) {
+                        try await runtime.align(
+                            audioURL: audioURL,
+                            text: text,
+                            language: language
+                        )
+                    }
                     transcripts = SentenceTiming.aggregate(
                         transcript: text,
                         language: transcription.language,
@@ -522,13 +545,15 @@ public actor SegmentIndexer {
         try await stage("ocr", target: target, onEvent: onEvent)
         // OCR 是同步 CPU 工作：脱离本 actor 在低优先级线程执行，
         // 避免长时间占用车道执行器，也避免与界面争抢核心。
-        let ocrTask = Task.detached(priority: .utility) {
-            try VisionTextRecognizer.recognize(frames: inputs.frames)
-        }
-        let rawOCR = try await withTaskCancellationHandler {
-            try await ocrTask.value
-        } onCancel: {
-            ocrTask.cancel()
+        let rawOCR = try await PipelineTiming.measure("ocr", id: target.segment.id) {
+            let ocrTask = Task.detached(priority: .utility) {
+                try VisionTextRecognizer.recognize(frames: inputs.frames)
+            }
+            return try await withTaskCancellationHandler {
+                try await ocrTask.value
+            } onCancel: {
+                ocrTask.cancel()
+            }
         }
         let ocr = rawOCR.compactMap { observation -> OCRObservationDraft? in
             let start = max(target.segment.startMS, observation.startMS)
@@ -556,20 +581,21 @@ public actor SegmentIndexer {
         case .video:
             instruction = "Represent this ordered video segment for semantic retrieval."
         }
-        let embedding = try await runtime.embed(
-            text: evidenceText,
-            imageURLs: representatives.map(\.imageURL),
-            instruction: instruction
-        )
+        let embedding = try await PipelineTiming.measure("embedding", id: target.segment.id) {
+            try await runtime.embed(
+                text: evidenceText,
+                imageURLs: representatives.map(\.imageURL),
+                instruction: instruction
+            )
+        }
 
         try Task.checkCancellation()
         try await sourceCache.validateLocalURL(sourceURL, for: target.asset)
         try await stage("commit", target: target, onEvent: onEvent)
         let previousFrames = try await database.segmentFrames(segmentID: target.segment.id)
-        let storedFrames = try persist(
-            representatives: representatives,
-            target: target
-        )
+        let storedFrames = try await PipelineTiming.measure("frame_persist", id: target.segment.id) {
+            try persist(representatives: representatives, target: target)
+        }
         let output = SegmentIndexOutput(
             sourceFingerprint: target.asset.fingerprint,
             transcripts: transcripts,
@@ -582,21 +608,17 @@ public actor SegmentIndexer {
             runtimeVersion: Self.runtimeVersion
         )
         do {
-            try await database.commitIndexOutput(
-                claim: target.job.claimToken,
-                segmentID: target.segment.id,
-                output: output,
-                inputVersion: inputVersionByKind[target.asset.mediaKind]!
-            )
+            try await PipelineTiming.measure("evidence_commit", id: target.segment.id) {
+                try await database.commitIndexOutput(
+                    claim: target.job.claimToken,
+                    segmentID: target.segment.id,
+                    output: output,
+                    inputVersion: inputVersionByKind[target.asset.mediaKind]!
+                )
+            }
         } catch {
             removePersistedFrames(storedFrames)
             throw error
-        }
-        // A content-aware generation remains hidden while it is being indexed.
-        // Activation is a follow-up control-plane action: an activation error
-        // must never roll back or delete an already committed evidence set.
-        if (try? await database.activateReadySegmentation(assetID: target.asset.id)) == true {
-            await cleanupPrunedFrames()
         }
         removeObsoleteFrames(previousFrames, keeping: storedFrames)
     }

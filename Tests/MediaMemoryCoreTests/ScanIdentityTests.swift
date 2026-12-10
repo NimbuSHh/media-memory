@@ -134,8 +134,8 @@ final class ScanIdentityTests: XCTestCase {
             try await database.reconcileIndexJobs(embeddingModelID: "test-embedding", inputVersion: "test-v1")
             let assets = try await database.mediaAssets()
             var segments: [String: String] = [:]
-            for _ in assets {
-                let claim = try await database.claimNextIndexJob()
+            for asset in assets {
+                let claim = try await database.claimNextIndexJob(restrictToAssetID: asset.id)
                 guard case let .target(target) = claim else {
                     return try XCTUnwrap(nil, "每个测试素材应有可提交的旧版证据任务")
                 }

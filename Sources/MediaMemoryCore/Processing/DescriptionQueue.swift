@@ -45,6 +45,14 @@ public actor DescriptionQueue {
         onSourceUnavailable: SourceUnavailableHandler? = nil
     ) async throws -> IndexRunSummary {
         _ = try await prepareQueue()
+        return try await runPreparedQueue(onEvent: onEvent, onSourceUnavailable: onSourceUnavailable)
+    }
+
+    /// Drain jobs already reconciled at startup or published by an upstream commit.
+    public func runPreparedQueue(
+        onEvent: EventHandler? = nil,
+        onSourceUnavailable: SourceUnavailableHandler? = nil
+    ) async throws -> IndexRunSummary {
         var succeeded = 0
         var failed = 0
         laneLoop: while !Task.isCancelled {

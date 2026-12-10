@@ -273,10 +273,10 @@ final class MCPServerSessionTests: XCTestCase {
         XCTAssertEqual(structured["segmentCount"] as? Int, 2)
         XCTAssertEqual(structured["embeddingCount"] as? Int, 1)
 
-        // 队列概览：还有一段未建库，库应显示为排队中而不是已完成。
+        // 一段待建库，另一段已提交证据并在同一事务中排队生成描述。
         let queue = try XCTUnwrap(structured["queue"] as? [[String: Any]])
         XCTAssertEqual(queue.count, 1)
-        XCTAssertEqual(queue[0]["pendingJobs"] as? Int, 1)
+        XCTAssertEqual(queue[0]["pendingJobs"] as? Int, 2)
         XCTAssertEqual(queue[0]["isProcessed"] as? Bool, false)
         let content = try XCTUnwrap(result["content"] as? [[String: Any]])
         let text = try XCTUnwrap(content.first?["text"] as? String)

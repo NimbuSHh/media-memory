@@ -185,21 +185,22 @@ public actor DescriptionService {
                 .appending(path: UUID().uuidString, directoryHint: .isDirectory)
             defer { try? FileManager.default.removeItem(at: directory) }
             // 图片直接解码原图；视频从源重新抽取代表帧。
-            let extracted: [FrameSample]
-            switch kind {
-            case .image:
-                extracted = [
-                    try await FrameExtractor.extractImageAsset(
+            let extracted: [FrameSample] = try await PipelineTiming.measure("description_frames", id: input.context.segment.id) {
+                switch kind {
+                case .image:
+                    return [
+                        try await FrameExtractor.extractImageAsset(
+                            assetURL: sourceURL,
+                            destinationDirectory: directory
+                        )
+                    ]
+                case .video:
+                    return try await FrameExtractor.extractAtTimes(
                         assetURL: sourceURL,
+                        timesMS: input.frames.map(\.timeMS),
                         destinationDirectory: directory
                     )
-                ]
-            case .video:
-                extracted = try await FrameExtractor.extractAtTimes(
-                    assetURL: sourceURL,
-                    timesMS: input.frames.map(\.timeMS),
-                    destinationDirectory: directory
-                )
+                }
             }
             let timedImages = extracted.map {
                 TimedImageInput(timeMS: $0.timeMS, url: $0.imageURL)
@@ -218,13 +219,15 @@ public actor DescriptionService {
                     return "[\(label) \(Self.format(evidence.startMS))–\(Self.format(evidence.endMS))] \(evidence.text)"
                 }.joined(separator: "\n")
             }
-            return try await runtime.describe(
-                kind: kind,
-                images: timedImages,
-                evidenceText: evidenceText.isEmpty
-                    ? (kind == .image ? "没有识别到 OCR 文本。" : "没有识别到 ASR 或 OCR 文本。")
-                    : evidenceText
-            )
+            return try await PipelineTiming.measure("description_model", id: input.context.segment.id) {
+                try await runtime.describe(
+                    kind: kind,
+                    images: timedImages,
+                    evidenceText: evidenceText.isEmpty
+                        ? (kind == .image ? "没有识别到 OCR 文本。" : "没有识别到 ASR 或 OCR 文本。")
+                        : evidenceText
+                )
+            }
         }
     }
 

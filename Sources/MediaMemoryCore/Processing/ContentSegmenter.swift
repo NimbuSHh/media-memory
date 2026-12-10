@@ -124,6 +124,14 @@ public actor ContentSegmenter {
         onSourceUnavailable: SourceUnavailableHandler? = nil
     ) async throws -> IndexRunSummary {
         _ = try await prepareQueue()
+        return try await runPreparedQueue(onEvent: onEvent, onSourceUnavailable: onSourceUnavailable)
+    }
+
+    /// Drain jobs already reconciled at startup or published by an upstream commit.
+    public func runPreparedQueue(
+        onEvent: EventHandler? = nil,
+        onSourceUnavailable: SourceUnavailableHandler? = nil
+    ) async throws -> IndexRunSummary {
         var succeeded = 0
         var failed = 0
 
@@ -222,7 +230,9 @@ public actor ContentSegmenter {
                 operationName: "分析视频分片边界"
             ) { [sourceCache, featureConfiguration, extractFeatures] in
                 try await sourceCache.withLocalURL(for: target.asset) { sourceURL in
-                    try await extractFeatures(sourceURL, featureConfiguration)
+                    try await PipelineTiming.measure("timeline", id: target.asset.id) {
+                        try await extractFeatures(sourceURL, featureConfiguration)
+                    }
                 }
             }
             try Task.checkCancellation()

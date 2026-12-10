@@ -1836,6 +1836,8 @@ final class MediaDatabaseTests: XCTestCase {
             embeddingModelID: "embedding-model",
             inputVersion: "pipeline-v1"
         )
+        var currentSegmentID = ""
+        var staleSegmentID = ""
         for frameName in ["current", "stale"] {
             let target = try unwrapTarget(try await database.claimNextIndexJob())
             try await database.commitIndexOutput(
@@ -1847,21 +1849,16 @@ final class MediaDatabaseTests: XCTestCase {
                 ),
                 inputVersion: "pipeline-v1"
             )
-        }
-        try await database.reconcileDescribeJobs()
-
-        var currentSegmentID = ""
-        var staleSegmentID = ""
-        for _ in 0..<2 {
-            let target = try unwrapTarget(try await database.claimNextDescribeJob())
+            let description = try unwrapTarget(try await database.claimNextDescribeJob())
+            XCTAssertEqual(description.segment.id, target.segment.id)
             if target.asset.relativePath == "current.mp4" {
                 currentSegmentID = target.segment.id
-                try await commitTestDescription(database: database, target: target)
+                try await commitTestDescription(database: database, target: description)
             } else {
                 staleSegmentID = target.segment.id
                 try await commitTestDescription(
                     database: database,
-                    target: target,
+                    target: description,
                     modelID: "old-description-model"
                 )
             }
@@ -2054,6 +2051,8 @@ final class MediaDatabaseTests: XCTestCase {
             inputVersion: "pipeline-v1"
         )
 
+        let description = try unwrapTarget(try await database.claimNextDescribeJob())
+        try await commitTestDescription(database: database, target: description)
         let statesAfterFinish = try await database.libraryRootQueueStates()
         XCTAssertEqual(statesAfterFinish[roots[2].id]?.pendingJobCount, 0)
         var ordered = LibraryRootQueue.orderedRoots(
@@ -2133,6 +2132,8 @@ final class MediaDatabaseTests: XCTestCase {
             ),
             inputVersion: "pipeline-v1"
         )
+        let description = try unwrapTarget(try await database.claimNextDescribeJob())
+        try await commitTestDescription(database: database, target: description)
         states = try await database.libraryRootQueueStates()
         XCTAssertEqual(states[root.id]?.pendingJobCount, 0)
         XCTAssertNotNil(states[root.id]?.lastJobActivityAt)

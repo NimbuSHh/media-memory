@@ -45,9 +45,8 @@ extension MediaDatabase {
             """
             DELETE FROM derivation_run
             WHERE kind = 'segmentation'
-              AND NOT EXISTS (
-                SELECT 1 FROM segment s
-                WHERE s.segmentation_run_id = derivation_run.id
+              AND id NOT IN (
+                SELECT segmentation_run_id FROM segment WHERE segmentation_run_id IS NOT NULL
               )
             """
         )
@@ -68,6 +67,14 @@ extension MediaDatabase {
         algorithmVersion: String,
         now: Date
     ) throws {
+        // Materialize the eligible IDs once per statement. Joining to the current
+        // source here avoids scanning every derivation once for every asset.
+        let currentAssetIDs = """
+            SELECT r.asset_id FROM derivation_run r
+            JOIN media_asset source ON source.id = r.asset_id AND source.fingerprint = r.source_fingerprint
+            WHERE r.kind = 'segmentation' AND r.status IN ('running', 'succeeded')
+              AND json_extract(r.parameters_json, '$.algorithm_version') = ?
+            """
         try connection.inTransaction {
             let reset = try connection.prepare(
                 """
@@ -103,15 +110,7 @@ extension MediaDatabase {
                         AND a.media_kind = ?
                         AND (
                             a.candidate_duration_ms IS NOT NULL
-                            OR NOT EXISTS (
-                                SELECT 1
-                                FROM derivation_run r
-                                WHERE r.asset_id = a.id
-                                  AND r.kind = 'segmentation'
-                                  AND r.source_fingerprint = a.fingerprint
-                                  AND json_extract(r.parameters_json, '$.algorithm_version') = ?
-                                  AND r.status IN ('running', 'succeeded')
-                            )
+                            OR a.id NOT IN (\(currentAssetIDs))
                         )
                   )
                 """
@@ -151,15 +150,7 @@ extension MediaDatabase {
                   AND j.id IS NULL
                   AND (
                       a.candidate_duration_ms IS NOT NULL
-                      OR NOT EXISTS (
-                          SELECT 1
-                          FROM derivation_run r
-                          WHERE r.asset_id = a.id
-                            AND r.kind = 'segmentation'
-                            AND r.source_fingerprint = a.fingerprint
-                            AND json_extract(r.parameters_json, '$.algorithm_version') = ?
-                            AND r.status IN ('running', 'succeeded')
-                      )
+                      OR a.id NOT IN (\(currentAssetIDs))
                   )
                 """
             )
@@ -573,6 +564,23 @@ extension MediaDatabase {
                 _ = try insert.step()
             }
 
+            // Readers can claim these jobs only after this generation and its
+            // parent job commit. New segments necessarily have no prior evidence.
+            let enqueueEvidence = try connection.prepare(
+                """
+                INSERT INTO job (id, asset_id, segment_id, kind, status, attempt_count,
+                                 checkpoint_json, created_at, updated_at)
+                SELECT lower(hex(randomblob(16))), asset_id, id, 'index_segment', 'pending', 0,
+                       ?, ?, ? FROM segment WHERE asset_id = ? AND segmentation_version = ?
+                """
+            )
+            try enqueueEvidence.bind(.text(checkpoint(stage: "queued")), at: 1)
+            try enqueueEvidence.bind(.real(now.timeIntervalSince1970), at: 2)
+            try enqueueEvidence.bind(.real(now.timeIntervalSince1970), at: 3)
+            try enqueueEvidence.bind(.text(assetID), at: 4)
+            try enqueueEvidence.bind(.integer(Int64(generation)), at: 5)
+            _ = try enqueueEvidence.step()
+
             // Do not waste model work on the legacy fallback after a content
             // generation exists. Existing committed evidence remains untouched.
             let removePendingLegacy = try connection.prepare(
@@ -815,7 +823,7 @@ extension MediaDatabase {
         // The previous generation remains available for search fallback and
         // rollback, but its pending/running jobs must release the queue and
         // their claims as part of this same atomic switch.
-        try retireUnprocessableSegmentJobs(now: now)
+        try retireUnprocessableSegmentJobs(assetID: assetID, now: now)
 
         let complete = try connection.prepare(
             """

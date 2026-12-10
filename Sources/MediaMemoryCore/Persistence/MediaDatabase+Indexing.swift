@@ -60,7 +60,7 @@ extension MediaDatabase {
 
     /// Also repairs queues left by older builds. Cancelling a running job
     /// invalidates its claim without discarding its previously committed data.
-    func retireUnprocessableSegmentJobs(now: Date) throws {
+    func retireUnprocessableSegmentJobs(assetID: String? = nil, now: Date) throws {
         let statement = try connection.prepare(
             """
             UPDATE job AS j
@@ -68,11 +68,13 @@ extension MediaDatabase {
                 error_message = NULL, updated_at = ?
             WHERE j.kind IN ('index_segment', 'describe_segment')
               AND j.status IN ('pending', 'running')
+              \(assetID == nil ? "" : "AND j.asset_id = ?")
               AND NOT (\(Self.processableJobSQL))
             """
         )
         try statement.bind(.text(checkpoint(stage: "generation_retired")), at: 1)
         try statement.bind(.real(now.timeIntervalSince1970), at: 2)
+        if let assetID { try statement.bind(.text(assetID), at: 3) }
         _ = try statement.step()
     }
 
@@ -108,10 +110,9 @@ extension MediaDatabase {
             WHERE a.status = 'ready'
               AND a.invalidated_at IS NULL
               AND a.is_excluded = 0
-              AND EXISTS (
-                  SELECT 1 FROM job j
-                  WHERE j.asset_id = a.id
-                    AND j.kind IN ('segment_asset', 'index_segment', 'describe_segment')
+              AND a.id IN (
+                  SELECT j.asset_id FROM job j
+                  WHERE j.kind IN ('segment_asset', 'index_segment', 'describe_segment')
                     AND j.status = 'pending'
                     AND \(Self.processableJobSQL)
               )
@@ -1546,6 +1547,29 @@ extension MediaDatabase {
             try bind(embeddingValues, to: embedding)
             _ = try embedding.step()
 
+            // A newly committed embedding has a new immutable revision. Preserve
+            // live claims (commitDescription checks that revision), explicit
+            // retries, and terminal failures without a previous description.
+            let enqueueDescription = try connection.prepare(
+                """
+                INSERT INTO job (id, asset_id, segment_id, kind, status, attempt_count,
+                                 checkpoint_json, created_at, updated_at)
+                SELECT lower(hex(randomblob(16))), s.asset_id, s.id, 'describe_segment', 'pending', 0, ?, ?, ?
+                FROM segment s WHERE s.id = ? AND (\(Self.processableSegmentSQL))
+                ON CONFLICT(segment_id, kind) WHERE segment_id IS NOT NULL DO UPDATE
+                SET status = 'pending', checkpoint_json = ?, error_message = NULL,
+                    updated_at = excluded.updated_at
+                WHERE job.status IN ('succeeded', 'failed', 'cancelled')
+                  AND EXISTS (SELECT 1 FROM segment_description WHERE segment_id = excluded.segment_id)
+                """
+            )
+            try bind([
+                .text(checkpoint(stage: "queued")), .real(now.timeIntervalSince1970),
+                .real(now.timeIntervalSince1970), .text(segmentID),
+                .text(checkpoint(stage: "description_outdated"))
+            ], to: enqueueDescription)
+            _ = try enqueueDescription.step()
+
             let finish = try connection.prepare(
                 """
                 UPDATE job
@@ -2389,7 +2413,7 @@ extension MediaDatabase {
         return values
     }
 
-    private func checkpoint(stage: String) -> String {
+    func checkpoint(stage: String) -> String {
         let data = try? JSONSerialization.data(withJSONObject: ["stage": stage])
         return data.map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }

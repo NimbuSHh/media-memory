@@ -236,7 +236,9 @@ public actor LocalSourceCache {
             withIntermediateDirectories: true
         )
         do {
-            let copiedDigest = try await Self.copyFile(from: sourceURL, to: partialURL)
+            let copiedDigest = try await PipelineTiming.measure("source_copy", id: asset.id) {
+                try await Self.copyFile(from: sourceURL, to: partialURL)
+            }
             let after = try FileFingerprint.snapshot(for: sourceURL)
             let afterFingerprint = try FileFingerprint.lightFingerprint(for: sourceURL, snapshot: after)
             guard after == before, afterFingerprint == asset.fingerprint else {
@@ -248,7 +250,9 @@ public actor LocalSourceCache {
                 for: partialURL,
                 snapshot: cachedSnapshot
             )
-            let cachedDigest = try await Self.fullDigest(of: partialURL)
+            let cachedDigest = try await PipelineTiming.measure("copy_verify", id: asset.id) {
+                try await Self.fullDigest(of: partialURL)
+            }
             guard cachedSnapshot.fileSize == before.fileSize,
                   cachedContentFingerprint == sourceContentFingerprint,
                   cachedDigest == copiedDigest else {

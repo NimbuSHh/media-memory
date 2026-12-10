@@ -623,6 +623,13 @@ final class AppModel: ObservableObject {
     /// 处理总开关的启动侧：清三条车道的失败态并全部启动。
     /// 车道各自有空队列守卫，没活的启动是空操作。
     func startProcessing() {
+        runLibraryOperation(status: "正在检查处理队列…") { model in
+            try await model.prepareIndexQueue(autoStart: false)
+            model.resumePreparedProcessing()
+        }
+    }
+
+    private func resumePreparedProcessing() {
         guard !isSourceCircuitOpen else {
             postTransientNotice("媒体源不可用：请先恢复该源（重试读取源 / 重新授权 / 重新扫描）")
             return
@@ -662,7 +669,7 @@ final class AppModel: ObservableObject {
                 model.indexingProgress = try await indexer.retryFailed()
             }
             try await model.prepareIndexQueue(autoStart: false)
-            model.startProcessing()
+            model.resumePreparedProcessing()
         }
     }
 
@@ -674,7 +681,7 @@ final class AppModel: ObservableObject {
             try await database.recoverInterruptedJobs(kind: .describeSegment)
             model.describeProgress = try await describeQueue.retryFailed()
             try await model.prepareIndexQueue(autoStart: false)
-            model.startProcessing()
+            model.resumePreparedProcessing()
         }
     }
 
@@ -1908,9 +1915,6 @@ final class AppModel: ObservableObject {
                     scanErrors.append("\(root.path)：\(error.localizedDescription)")
                 }
             }
-            if let segmenter {
-                segmentationProgress = try await segmenter.prepareQueue()
-            }
             try await refreshLibrary()
             if !scanErrors.isEmpty {
                 recordBackgroundWarning(
@@ -1960,7 +1964,7 @@ final class AppModel: ObservableObject {
         let generation = segmentationEventGeneration
         segmentationTask = Task(priority: .utility) { [weak self] in
             do {
-                let summary = try await segmenter.runUntilIdle(
+                let summary = try await segmenter.runPreparedQueue(
                     onEvent: { [weak self] event in
                         await self?.receiveSegmentation(event, generation: generation)
                     },
@@ -1978,6 +1982,11 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // A producer may commit just as its consumer is returning an idle result.
+    // Coalesce notifications received during a drain and check again at exit.
+    private var evidenceWakePending = false
+    private var descriptionWakePending = false
+
     private func startEvidenceLane() {
         guard !isBackgroundControlBarrierActive,
               !isSourceCircuitOpen,
@@ -1985,18 +1994,17 @@ final class AppModel: ObservableObject {
               evidenceLaneFailure == nil,
               indexTask == nil,
               let indexer,
-              indexingProgress.pending > 0 else { return }
+              evidenceWakePending || indexingProgress.pending > 0 else { return }
+        evidenceWakePending = false
         isIndexing = true
         evidenceStatusMessage = "正在准备建库…"
         evidenceEventGeneration += 1
         let generation = evidenceEventGeneration
         indexTask = Task(priority: .utility) { [weak self] in
             do {
-                let summary = try await indexer.runUntilIdle(
+                let summary = try await indexer.runPreparedQueue(
                     onEvent: { [weak self] event in
-                        Task { @MainActor [weak self] in
-                            self?.receive(event, generation: generation)
-                        }
+                        await self?.receive(event, generation: generation)
                     },
                     onSourceUnavailable: { [weak self] error in
                         guard let self else { return .park }
@@ -2021,6 +2029,7 @@ final class AppModel: ObservableObject {
               descriptionLaneFailure == nil,
               describeTask == nil,
               let describeQueue else { return }
+        descriptionWakePending = false
         isIndexing = true
         descriptionStatusMessage = "正在准备描述…"
         descriptionEventGeneration += 1
@@ -2029,7 +2038,7 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             if self.indexTask == nil {
                 let livePending = (try? await describeQueue.progress())?.pending ?? 0
-                if livePending == 0 {
+                if livePending == 0 && !self.descriptionWakePending {
                     self.describeTask = nil
                     self.isIndexing = self.segmentationTask != nil || self.indexTask != nil
                     self.descriptionStatusMessage = "描述已处理到当前队尾"
@@ -2037,11 +2046,9 @@ final class AppModel: ObservableObject {
                 }
             }
             do {
-                let summary = try await describeQueue.runUntilIdle(
+                let summary = try await describeQueue.runPreparedQueue(
                     onEvent: { [weak self] event in
-                        Task { @MainActor [weak self] in
-                            self?.receiveDescribe(event, generation: generation)
-                        }
+                        await self?.receiveDescribe(event, generation: generation)
                     },
                     onSourceUnavailable: { [weak self] error in
                         guard let self else { return .park }
@@ -2142,10 +2149,8 @@ final class AppModel: ObservableObject {
         scheduleDetailRefresh(matching: event.assetID)
         if event.stage == "complete" {
             recordSourceMaterialization(assetID: event.assetID)
-            // The producer publishes after the new generation is committed.
-            // Reconcile immediately so this video can enter ASR/OCR; the
-            // producer remains gated from the next video meanwhile.
-            try? await prepareIndexQueue(autoStart: true)
+            evidenceWakePending = true
+            startEvidenceLane()
         }
         refreshProcessingStatusThrottled()
     }
@@ -2159,9 +2164,8 @@ final class AppModel: ObservableObject {
         // description job is enqueued, so no per-event database task is needed.
         if event.stage == "complete" {
             recordSourceMaterialization(assetID: event.assetID)
-            if describeTask == nil {
-                startDescriptionLane()
-            }
+            descriptionWakePending = true
+            startDescriptionLane()
         }
         refreshProcessingStatusThrottled()
     }
@@ -2262,33 +2266,20 @@ final class AppModel: ObservableObject {
         }
 
         if readDatabase != nil { try? await refreshJobs() }
-        var reconciliationSucceeded = true
-        if !cancelled, error == nil {
-            do {
-                try await prepareIndexQueue(autoStart: false)
-                clearBackgroundWarning(id: "lane.queue")
-            } catch {
-                reconciliationSucceeded = false
-                segmentationLaneFailure = error.localizedDescription
-                recordBackgroundWarning(
-                    id: "lane.queue",
-                    title: "处理队列协调失败",
-                    detail: error.localizedDescription
-                )
-            }
-        }
         let processedAny = (summary?.succeeded ?? 0) + (summary?.failed ?? 0) > 0
-        let advanced = !cancelled && error == nil && reconciliationSucceeded
+        let advanced = !cancelled && error == nil
             ? await releaseCompletedCachedSource()
             : false
         if advanced {
             startIndexing()
-        } else if processedAny {
-            // A lane can be idle while another lane still owns the current
-            // video. Do not spin on globally-pending jobs from later videos.
-            startSegmentationLane()
-            startEvidenceLane()
-            startDescriptionLane()
+        } else if processedAny, !cancelled, error == nil {
+            if await sourceCache?.cachedAssetID() == nil {
+                startIndexing()
+            } else {
+                startEvidenceLane()
+                // A failed re-segmentation may unblock an existing description.
+                if (summary?.failed ?? 0) > 0 { startDescriptionLane() }
+            }
         }
         isIndexing = segmentationTask != nil || indexTask != nil || describeTask != nil
     }
@@ -2371,40 +2362,22 @@ final class AppModel: ObservableObject {
             loadAssetDetail(for: asset)
         }
 
-        // Reconcile only discovers new work. It never resets a running claim.
-        var reconciliationSucceeded = true
-        if !cancelled, error == nil, indexer != nil {
-            do {
-                try await prepareIndexQueue(autoStart: false)
-                clearBackgroundWarning(id: "lane.queue")
-            } catch {
-                reconciliationSucceeded = false
-                let detail = error.localizedDescription
-                if lane == .evidence {
-                    evidenceLaneFailure = detail
-                } else {
-                    descriptionLaneFailure = detail
-                }
-                recordBackgroundWarning(
-                    id: "lane.queue",
-                    title: "处理队列协调失败",
-                    detail: detail
-                )
-            }
-        }
         let processedAny = (summary?.succeeded ?? 0) + (summary?.failed ?? 0) > 0
-        let advanced = !cancelled && error == nil && reconciliationSucceeded
+        let advanced = !cancelled && error == nil
             ? await releaseCompletedCachedSource()
             : false
         if advanced {
             startIndexing()
-        } else if processedAny {
-            // Refresh every consumer once because completion events are
-            // delivered asynchronously and may arrive after this lane exits.
-            // Database gating keeps these starts on the current video.
-            startSegmentationLane()
-            startEvidenceLane()
-            startDescriptionLane()
+        } else if processedAny, !cancelled, error == nil {
+            if await sourceCache?.cachedAssetID() == nil {
+                startIndexing()
+            } else if lane == .evidence {
+                startDescriptionLane()
+            }
+        }
+        if !cancelled, error == nil {
+            if evidenceWakePending { startEvidenceLane() }
+            if descriptionWakePending { startDescriptionLane() }
         }
         isIndexing = segmentationTask != nil || indexTask != nil || describeTask != nil
     }

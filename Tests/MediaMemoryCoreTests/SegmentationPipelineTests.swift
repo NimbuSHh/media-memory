@@ -31,7 +31,7 @@ final class SegmentationPipelineTests: XCTestCase {
         XCTAssertEqual(second.asset.relativePath, "b.mp4")
     }
 
-    func testMissingDownstreamJobKeepsCurrentVideoUntilPipelineIsTerminal() async throws {
+    func testCommittedSuccessorsAreClaimableWithoutReconciliationAndKeepSourceUntilTerminal() async throws {
         let temporary = try SegmentationTemporaryDirectory()
         let database = try MediaDatabase(url: temporary.url.appending(path: "test.sqlite"))
         let root = try await database.addLibraryRoot(path: temporary.url.path, bookmark: Data([4]))
@@ -61,34 +61,29 @@ final class SegmentationPipelineTests: XCTestCase {
             segments: [.init(startMS: 0, endMS: 10_000)]
         )
 
-        let activeBeforeEvidenceReconcile = try await database.hasActiveProcessingWork(
+        let activeAfterSegmentation = try await database.hasActiveProcessingWork(
             assetID: segmentation.asset.id,
             requiresEvidence: true,
             requiresDescriptions: true
         )
         XCTAssertTrue(
-            activeBeforeEvidenceReconcile,
-            "分片已提交但证据任务尚未补齐时，视频不能被判定完成"
+            activeAfterSegmentation,
+            "分片事务产生的证据任务仍持有当前视频"
         )
 
-        try await database.reconcileIndexJobs(
-            embeddingModelID: "embedding-model",
-            inputVersion: "pipeline-v1"
-        )
         let evidence = try indexTarget(try await database.claimNextIndexJob())
         try await commitIndex(database: database, target: evidence, text: "evidence")
         _ = try await database.activateReadySegmentation(assetID: segmentation.asset.id)
-        let activeBeforeDescriptionReconcile = try await database.hasActiveProcessingWork(
+        let activeAfterEvidence = try await database.hasActiveProcessingWork(
             assetID: segmentation.asset.id,
             requiresEvidence: true,
             requiresDescriptions: true
         )
         XCTAssertTrue(
-            activeBeforeDescriptionReconcile,
-            "证据已提交但描述任务尚未补齐时，视频不能被判定完成"
+            activeAfterEvidence,
+            "证据事务产生的描述任务仍持有当前视频"
         )
 
-        try await database.reconcileDescribeJobs()
         let description = try indexTarget(try await database.claimNextDescribeJob())
         try await database.failIndexJob(
             claim: description.job.claimToken,
@@ -103,6 +98,50 @@ final class SegmentationPipelineTests: XCTestCase {
             activeAfterTerminalFailure,
             "描述失败也是终态，不应永久保留整段源视频"
         )
+    }
+
+    func testFailedSuccessorInsertRollsBackEvidenceAndCanRetryTheSameClaim() async throws {
+        let temporary = try SegmentationTemporaryDirectory()
+        let url = temporary.url.appending(path: "handoff.sqlite")
+        let database = try MediaDatabase(url: url)
+        let root = try await database.addLibraryRoot(path: temporary.url.path, bookmark: Data())
+        try await database.applyScan(
+            rootID: root.id,
+            result: MediaScanResult(
+                assets: [scannedAsset(path: "/tmp/handoff.mp4", durationMS: 10_000, fingerprint: "stable")],
+                unstableFileCount: 0, skippedFileCount: 0, errors: []
+            )
+        )
+        _ = try await database.reconcileSegmentationJobs(algorithmVersion: "semantic-test")
+        let parent = try segmentationTarget(try await database.claimNextSegmentationJob())
+        try await database.commitSegmentation(
+            claim: parent.job.claimToken, assetID: parent.asset.id,
+            sourceFingerprint: parent.asset.fingerprint, algorithmVersion: "semantic-test",
+            parametersJSON: "{\"algorithm_version\":\"semantic-test\"}",
+            segments: [.init(startMS: 0, endMS: 10_000)]
+        )
+        let evidence = try indexTarget(try await database.claimNextIndexJob())
+        let fault = try SQLiteConnection(url: url)
+        try fault.execute("""
+            CREATE TRIGGER reject_successor BEFORE INSERT ON job
+            WHEN NEW.kind = 'describe_segment'
+            BEGIN SELECT RAISE(ABORT, 'injected enqueue failure'); END
+            """)
+        do {
+            try await commitIndex(database: database, target: evidence, text: "retry")
+            XCTFail("后继任务写入失败时，证据提交也必须失败")
+        } catch let error as SQLiteFailure {
+            XCTAssertTrue(error.localizedDescription.contains("injected enqueue failure"))
+        }
+        let revision = try await database.descriptionInputRevision(segmentID: evidence.segment.id)
+        let progress = try await database.indexingProgress()
+        XCTAssertNil(revision)
+        XCTAssertEqual(progress.running, 1)
+
+        try fault.execute("DROP TRIGGER reject_successor")
+        try await commitIndex(database: database, target: evidence, text: "retry")
+        let description = try indexTarget(try await database.claimNextDescribeJob())
+        XCTAssertEqual(description.segment.id, evidence.segment.id)
     }
 
     func testPlannerConfigurationChangeCreatesANewSegmentationGeneration() async throws {
