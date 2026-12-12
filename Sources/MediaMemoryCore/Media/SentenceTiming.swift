@@ -1,6 +1,6 @@
 import Foundation
 
-public struct TranscriptSentenceDraft: Equatable, Sendable {
+public struct TranscriptSentenceDraft: Equatable, Sendable, Encodable {
     public let text: String
     public let language: String?
     public let startMS: Int64

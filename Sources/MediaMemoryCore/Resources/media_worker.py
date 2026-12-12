@@ -108,7 +108,7 @@ class Worker:
             ]
         }
 
-    def embed(self, request: dict[str, Any]) -> dict[str, Any]:
+    def embedding_item(self, request: dict[str, Any]) -> dict[str, Any]:
         model_path = require_below(request["model_path"], MODEL_ROOT, "model")
         image_paths = [
             require_below(value, WORK_ROOT, "image")
@@ -125,20 +125,44 @@ class Worker:
         if image_paths:
             item["image"] = [self.image_data_uri(path) for path in image_paths]
 
+        return item
+
+    def embed(self, request: dict[str, Any]) -> dict[str, Any]:
+        return self.embedding_rows([self.embedding_item(request)])[0]
+
+    def embedding_rows(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         import mlx.core as mx
         import numpy as np
 
-        # mlx-embeddings accepts a batch here. Passing the item dictionary
-        # directly makes the processor treat dictionary fields as samples.
-        output = self.embedding_model.process([item], self.embedding_processor)
+        # Production always supplies a single item. The offline comparison
+        # passes independent items to the same processor, never joined prompts.
+        output = self.embedding_model.process(items, self.embedding_processor)
         # The model output is bfloat16. Convert it inside MLX before crossing
         # the Python buffer boundary; NumPy cannot consume MLX bfloat16 via
         # PEP 3118 directly.
         output = output.astype(mx.float32)
         mx.eval(output)
-        vector = np.array(output.tolist(), dtype=np.float32).reshape(-1)
+        vectors = None
+        if os.environ.get("MEDIA_MEMORY_EMBEDDING_BUFFER") == "1":
+            try:
+                vectors = np.asarray(output, dtype=np.float32)
+            except (BufferError, TypeError, ValueError):
+                # Older MLX releases may not expose a compatible float buffer.
+                pass
+        if vectors is None:
+            vectors = np.array(output.tolist(), dtype=np.float32)
+        if len(items) == 1:
+            return [self.vector_result(vectors.reshape(-1))]
+        if vectors.ndim != 2 or vectors.shape[0] != len(items):
+            raise ValueError("expected one embedding row per independent input")
+        return [self.vector_result(row) for row in vectors]
+
+    @staticmethod
+    def vector_result(vector: Any) -> dict[str, Any]:
+        import numpy as np
+
         norm = float(np.linalg.norm(vector))
-        if not np.isfinite(vector).all() or norm <= 0:
+        if not np.isfinite(vector).all() or not np.isfinite(norm) or norm <= 0:
             raise ValueError("embedding output is not a finite non-zero vector")
         if abs(norm - 1.0) > 1e-3:
             vector = vector / norm

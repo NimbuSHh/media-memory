@@ -78,7 +78,9 @@ public actor CullingComparisonService {
                 let mode: CullingPhotoEvidenceMode = useNative
                     ? .nativeReview(regions: targets.isEmpty ? [[0, 0, 1, 1]] : targets.map(\.region)) : .overview
                 let evidence = try await inspector.autoPhotoEvidence(asset: input.asset, url: input.url, mode: mode)
-                let overview = try Self.encode(evidence.overview, maximumDimension: 768)
+                let overview = try await PipelineTiming.measure("comparison_overview", id: "photo") {
+                    try await inspector.comparisonOverview(evidence)
+                }
                 let rendering = CullingComparisonDigest.dataDigest(overview)
                 if !targets.isEmpty && evidence.metadata.isRaw, let previous = run.renderingRevisions[id], previous != rendering {
                     changedNative[id] = rendering
@@ -151,7 +153,9 @@ public actor CullingComparisonService {
             }))
         let urlRequest = try Self.makeRequest(request, pictures: pictures, purpose: purpose,
             endpoint: resolved, apiKey: apiKey, technicalReviewPrompts: reviewPrompts)
-        try await CullingAutoAnalyzer.gate.acquire(priority: foreground ? .foreground : .background)
+        try await PipelineTiming.measure("comparison_gate", id: "group") {
+            try await CullingAutoAnalyzer.gate.acquire(priority: foreground ? .foreground : .background)
+        }
         do {
             try Task.checkCancellation()
             try run.dispatch(request)

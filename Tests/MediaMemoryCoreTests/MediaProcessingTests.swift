@@ -109,6 +109,152 @@ final class MediaProcessingTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: bad), Data("not-an-image".utf8))
     }
 
+    func testCombinedFingerprintsPreserveBothOriginalDigests() throws {
+        let temporary = try ProcessingTemporaryDirectory()
+        let source = temporary.url.appending(path: "source.bin")
+        for length in [0, 1, 65_536, 65_537, 131_071, 200_000] {
+            try Data(repeating: 35, count: length).write(to: source)
+            let snapshot = try FileFingerprint.snapshot(for: source)
+            let both = try FileFingerprint.fingerprints(for: source, snapshot: snapshot)
+            XCTAssertEqual(both.light, try FileFingerprint.lightFingerprint(for: source, snapshot: snapshot))
+            XCTAssertEqual(both.content, try FileFingerprint.sampledContentFingerprint(for: source, snapshot: snapshot))
+        }
+    }
+
+    func testOneUseTransfersKeepOriginalBytesAndRejectChangedFiles() async throws {
+        let temporary = try ProcessingTemporaryDirectory()
+        let source = temporary.url.appending(path: "source.bin")
+        try Data(repeating: 4, count: 400).write(to: source)
+        let asset = try assetRecord(id: "a", source: source)
+        let cache = LocalSourceCache(workRoot: temporary.url, minimumFreeBytes: 0,
+                                     availableCapacity: { _ in Int64.max })
+        let local = try await cache.localURL(for: asset)
+        let url = temporary.url.appending(path: "input.jpg")
+        try writeSyntheticJPEG(to: url)
+        let image = FrameSample(timeMS: 1, imageURL: url, perceptualHash: 7)
+        let draft = SegmentFrameDraft(timeMS: 1, relativePath: "Frames/1", perceptualHash: 7)
+        let record = SegmentFrameRecord(id: "1", segmentID: "s", ordinal: 0,
+                                         timeMS: 1, relativePath: draft.relativePath, perceptualHash: 7)
+        let dest = temporary.url.appending(path: "handoff")
+        func take() async -> [FrameSample]? {
+            await cache.takeFrames([record], segmentID: "s", asset: asset, destination: dest)
+        }
+        let ambiguous = FrameSample(timeMS: 1, imageURL: url, perceptualHash: 7, matchesRequest: false)
+        await cache.offerFrames([ambiguous], stored: [draft], segmentID: "s", asset: asset)
+        let missing = await take()
+        XCTAssertNil(missing)
+        await cache.offerFrames([image], stored: [draft], segmentID: "s", asset: asset)
+        try Data([1, 3, 7]).write(to: url)
+        let rejected = await take()
+        XCTAssertNil(rejected)
+        try writeSyntheticJPEG(to: url)
+        let expected = try Data(contentsOf: url)
+        await cache.offerFrames([image], stored: [draft], segmentID: "s", asset: asset)
+        try FileManager.default.removeItem(at: url)
+        let valid = await take()
+        let transferred = try XCTUnwrap(valid?.first?.imageURL)
+        let again = await take()
+        XCTAssertNil(again)
+
+        let audio = local.deletingLastPathComponent().appending(path: "audio.wav")
+        let destination = temporary.url.appending(path: "consumed.wav")
+        let target = SegmentIndexTarget(
+            job: .init(id: "j", assetID: asset.id, segmentID: "s", status: .running,
+                       attemptCount: 1, stage: nil, errorMessage: nil, createdAt: Date(), updatedAt: Date()),
+            asset: asset, segment: .init(id: "s", assetID: asset.id, ordinal: 0, startMS: 0,
+                                         endMS: asset.durationMS, segmentationVersion: 1),
+            descriptionInputRevision: nil
+        )
+        let bytes = Data(repeating: 1, count: 140)
+        try bytes.write(to: audio)
+        await cache.offerAudio(audio, for: asset, endMS: asset.durationMS)
+        try Data([0]).write(to: audio)
+        let damaged = await cache.takeAudio(for: target, destination: destination)
+        XCTAssertFalse(damaged)
+        try bytes.write(to: audio)
+        await cache.offerAudio(audio, for: asset, endMS: asset.durationMS)
+        let accepted = await cache.takeAudio(for: target, destination: destination)
+        XCTAssertTrue(accepted)
+        try await cache.removeAll()
+        XCTAssertEqual(try Data(contentsOf: transferred), expected)
+        XCTAssertEqual(try Data(contentsOf: destination), bytes)
+    }
+
+    func testCancellingActiveSourcePrefetchReleasesGateAndPreservesOwner() async throws {
+        let temporary = try ProcessingTemporaryDirectory()
+        let url = temporary.url.appending(path: "source.bin")
+        try Data(repeating: 1, count: 65_537).write(to: url)
+        let first = try assetRecord(id: "first", source: url)
+        let next = try assetRecord(id: "next", source: url)
+        let (stream, started) = AsyncStream<Void>.makeStream()
+        let cache = LocalSourceCache(
+            workRoot: temporary.url, minimumFreeBytes: 0, availableCapacity: { _ in Int64.max },
+            authorizeSource: { asset in
+                if asset.id == next.id {
+                    started.yield(())
+                    try await Task.sleep(for: .seconds(30))
+                }
+            }
+        )
+        _ = try await cache.localURL(for: first)
+        await cache.stageNextSource(after: first, next: next)
+        try await AsyncTimeout.run(for: .seconds(3), operationName: "预读取消") {
+            for await _ in stream { break }
+            await cache.cancelStaging()
+        }
+        started.finish()
+        let owner = await cache.cachedAssetID()
+        XCTAssertEqual(owner, first.id)
+        try await cache.remove(assetID: first.id)
+        let restored = try await cache.localURL(for: first)
+        XCTAssertEqual(try Data(contentsOf: restored), try Data(contentsOf: url))
+    }
+
+    func testStagedSourceDoesNotOwnQueueAndIsRevalidatedBeforeAdoption() async throws {
+        let temporary = try ProcessingTemporaryDirectory()
+        let sourceA = temporary.url.appending(path: "a.bin")
+        let sourceB = temporary.url.appending(path: "b.bin")
+        try Data(repeating: 0x41, count: 8 * 1_024 * 1_024).write(to: sourceA)
+        try Data(repeating: 0x42, count: 48 * 1_024).write(to: sourceB)
+        let assetA = try assetRecord(id: "asset-a", source: sourceA)
+        let assetB = try assetRecord(id: "asset-b", source: sourceB)
+        let cache = LocalSourceCache(
+            workRoot: temporary.url,
+            minimumFreeBytes: 0,
+            availableCapacity: { _ in Int64.max }
+        )
+
+        let first = try await cache.localURL(for: assetA)
+        await cache.stageNextSource(after: assetA, next: assetB)
+        await cache.waitForStaging()
+        let owner = await cache.cachedAssetID()
+        XCTAssertEqual(owner, assetA.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        let kept = try await cache.removeIfUnused(assetID: assetA.id) { false }
+        XCTAssertFalse(kept)
+        try await cache.remove(assetID: assetA.id)
+        let released = await cache.cachedAssetID()
+        XCTAssertNil(released)
+        try Data([0x00]).write(to: sourceB)
+        do {
+            _ = try await cache.localURL(for: assetB)
+            XCTFail("不能沿用已被替换的预取源")
+        } catch LocalSourceCacheError.sourceChanged {}
+        _ = try await cache.localURL(for: assetA)
+        let changed = try assetRecord(id: assetB.id, source: sourceB)
+        try await cache.withLocalURL(for: assetA) { _ in
+            await cache.stageNextSource(after: assetA, next: changed)
+            await cache.waitForStaging()
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
+        await cache.stageNextSource(after: assetA, next: changed)
+        await cache.waitForStaging()
+        try await cache.removeAll()
+        let cleared = await cache.cachedAssetID()
+        XCTAssertNil(cleared)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.url.appending(path: "SourceCache").path))
+    }
+
     func testLocalSourceCacheKeepsOnlyOneVerifiedVideoAndRemovesIt() async throws {
         let temporary = try ProcessingTemporaryDirectory()
         let sourceA = temporary.url.appending(path: "a.bin")

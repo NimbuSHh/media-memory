@@ -51,7 +51,7 @@ private final class LocalJointDiagnosticProtocol: URLProtocol, @unchecked Sendab
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let request = request
-        Task {
+        Task { @Sendable [self, request] in
             do {
                 let configuration = URLSessionConfiguration.ephemeral
                 configuration.protocolClasses = []

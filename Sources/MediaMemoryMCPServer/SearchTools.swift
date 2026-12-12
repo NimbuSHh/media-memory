@@ -366,7 +366,7 @@ public struct MediaMemorySearchBackend: MCPServerBackend {
             for (index, root) in ordered.enumerated() {
                 let state = queueStates[root.id]
                 if !LibraryRootQueue.isProcessed(root, states: queueStates) {
-                    let note = root.lastScanAt == nil
+                    let note = root.lastScanAt == nil && (state?.pendingJobCount ?? 0) == 0
                         ? "等待首次扫描"
                         : "待处理任务 \(state?.pendingJobCount ?? 0)"
                     lines.append("  \(index + 1). \(root.name) · 排队中（\(note)）")

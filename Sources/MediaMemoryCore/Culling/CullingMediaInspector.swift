@@ -153,7 +153,8 @@ public actor CullingMediaInspector {
     }
     private struct EvidenceCacheEntry {
         let evidence: CullingPhotoEvidence
-        let byteCount: Int
+        var byteCount: Int
+        var comparisonJPEG: Data?
     }
     private var evidenceCache: [EvidenceCacheKey: EvidenceCacheEntry] = [:]
     private var evidenceCacheOrder: [EvidenceCacheKey] = []
@@ -469,6 +470,24 @@ public actor CullingMediaInspector {
                 perceptualHash: signature.hash, luminanceVariance: signature.variance,
                 limitations: limitations, sourceToken: token)
         }
+    }
+
+    /// 成对换序复核会再次使用同一张总览。复用已经核验的同一像素对象，
+    /// 编码字节计入既有预算，不为 JPEG 挤出已解码的图像。
+    func comparisonOverview(_ evidence: CullingPhotoEvidence) throws -> Data {
+        try Task.checkCancellation()
+        let key = evidenceCacheOrder.last { evidenceCache[$0]?.evidence.overview === evidence.overview }
+        if let key, let jpeg = evidenceCache[key]?.comparisonJPEG {
+            PipelineTiming.mark("comparison_jpeg_hit", id: "photo")
+            return jpeg
+        }
+        let jpeg = try CullingComparisonService.encode(evidence.overview, maximumDimension: 768)
+        if let key, jpeg.count <= evidenceCacheByteLimit - evidenceCacheBytes {
+            evidenceCache[key]?.comparisonJPEG = jpeg
+            evidenceCache[key]?.byteCount += jpeg.count
+            evidenceCacheBytes += jpeg.count
+        }
+        return jpeg
     }
 
     private func removeCachedEvidence(_ key: EvidenceCacheKey) {

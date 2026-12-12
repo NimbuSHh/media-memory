@@ -1044,7 +1044,8 @@ final class MediaDatabaseTests: XCTestCase {
                         timingSource: "forced_alignment_sentence"
                     )
                 ],
-                ocr: [],
+                ocr: [.init(text: "画面文字", confidence: 0.95, boxX: 0, boxY: 0, boxWidth: 1,
+                            boxHeight: 1, startMS: 0, endMS: 1_000)],
                 frames: [
                     SegmentFrameDraft(timeMS: 0, relativePath: "Frames/x/00.jpg", perceptualHash: 1)
                 ],
@@ -1057,7 +1058,36 @@ final class MediaDatabaseTests: XCTestCase {
             inputVersion: "pipeline-v1"
         )
 
+        let description = try unwrapTarget(try await database.claimNextDescribeJob())
+        try await commitTestDescription(database: database, target: description)
+        let raw = try SQLiteConnection(url: temporary.url.appending(path: "test.sqlite"))
+        try raw.execute("PRAGMA foreign_keys=ON")
+        // Reopen a v11 database with an old child trigger, then exercise direct
+        // deletion, rollback and parent cascade using the actual FTS rows.
+        try raw.execute("""
+            DROP TRIGGER segment_delete_fts;
+            DROP TRIGGER transcript_segment_delete_fts;
+            CREATE TRIGGER transcript_segment_delete_fts AFTER DELETE ON transcript_segment BEGIN
+              DELETE FROM evidence_fts WHERE evidence_type='transcript' AND evidence_id=old.id;
+            END;
+            """)
+        _ = try MediaDatabase(url: temporary.url.appending(path: "test.sqlite"))
+        func count(_ type: String) throws -> Int64 {
+            let query = try raw.prepare("SELECT count(*) FROM evidence_fts WHERE evidence_type = ?")
+            try query.bind(.text(type), at: 1)
+            _ = try query.step()
+            return query.integer(at: 0)
+        }
+        for (table, kind) in [("transcript_segment", "transcript"), ("ocr_observation", "ocr"),
+                              ("segment_description", "visual")] {
+            XCTAssertGreaterThan(try count(kind), 0)
+            try raw.execute("BEGIN; DELETE FROM \(table)")
+            XCTAssertEqual(try count(kind), 0)
+            try raw.execute("ROLLBACK")
+            XCTAssertGreaterThan(try count(kind), 0)
+        }
         try await database.removeLibraryRoot(id: root.id)
+        for kind in ["transcript", "ocr", "visual"] { XCTAssertEqual(try count(kind), 0) }
 
         let roots = try await database.libraryRoots()
         XCTAssertTrue(roots.isEmpty)
@@ -1437,6 +1467,109 @@ final class MediaDatabaseTests: XCTestCase {
         )
         let next = try unwrapTarget(try await database.claimNextIndexJob())
         XCTAssertEqual(next.asset.relativePath, "b.mp4")
+    }
+
+    func testEmbeddingOnlyRefreshKeepsOrderedEvidenceAndRejectsUnprovenReuse() async throws {
+        let temporary = try TemporaryDirectory()
+        let database = try MediaDatabase(url: temporary.url.appending(path: "test.sqlite"))
+        let root = try await database.addLibraryRoot(
+            path: temporary.url.path,
+            bookmark: Data([81, 82])
+        )
+        try await database.applyScan(
+            rootID: root.id,
+            result: MediaScanResult(
+                assets: [sampleAsset(relativePath: "revision.mp4", durationMS: 20_000)],
+                unstableFileCount: 0,
+                skippedFileCount: 0,
+                errors: []
+            )
+        )
+        try await database.seedLegacySegmentsForTesting()
+        let configuration = migrationConfiguration(root: temporary.url)
+        let version = SegmentIndexer.inputVersion(for: configuration, kind: .video, embeddingID: "old")
+        try await database.reconcileIndexJobs(embeddingModelID: "old", inputVersion: version)
+        let first = try unwrapTarget(try await database.claimNextIndexJob())
+        let rows = (0..<13).map {
+            TranscriptSentenceDraft(text: "证据 \($0)", language: "zh", startMS: Int64($0), endMS: 100,
+                                    timingSource: "coarse")
+        }
+        let frame = SegmentFrameDraft(timeMS: 5, relativePath: "small.jpg", perceptualHash: 1)
+        let url = temporary.url.appending(path: frame.relativePath)
+        try Data([3, 4, 5]).write(to: url)
+        let frames = [FrameSample(timeMS: 5, imageURL: url, perceptualHash: 1)]
+        func digest(_ transcripts: [TranscriptSentenceDraft]) throws -> String {
+            try EvidenceReuse.digest(source: "sha", segment: first.segment, frames: frames,
+                                     thumbnails: [frame], workRoot: temporary.url, transcripts: transcripts, ocr: [])
+        }
+        let proof = try digest(rows)
+        func output(_ id: String) -> SegmentIndexOutput {
+            .init(sourceFingerprint: first.asset.fingerprint, transcripts: rows, ocr: [], frames: [frame],
+                  embedding: .init(values: [0.6, 0.8], norm: 1), asrModelID: configuration.asr.derivationID,
+                  alignerModelID: configuration.aligner.derivationID, embeddingModelID: id,
+                  runtimeVersion: SegmentIndexer.runtimeVersion)
+        }
+        try await database.commitVerifiedIndexOutput(
+            claim: first.job.claimToken, segmentID: first.segment.id, output: output("old"),
+            inputVersion: version, evidenceDigest: proof, reuse: nil
+        )
+        let desc = try unwrapTarget(try await database.claimNextDescribeJob())
+        let inference = VerifiedDescription(value: .init(summary: "原始画面", visibleDetails: [], uncertainty: []),
+                                            requestDigest: "proof", reusedRunID: nil)
+        func commitDescription(_ target: SegmentIndexTarget, _ value: VerifiedDescription) async throws {
+            try await database.commitVerifiedDescription(
+                claim: target.job.claimToken, segmentID: target.segment.id, sourceFingerprint: target.asset.fingerprint,
+                expectedInputRevision: try XCTUnwrap(target.descriptionInputRevision),
+                modelID: "vision", runtimeVersion: SegmentIndexer.runtimeVersion, promptVersion: "prompt",
+                inputVersion: "same", inference: value
+            )
+        }
+        try await commitDescription(desc, inference)
+        let changed = migrationConfiguration(root: temporary.url, asrModelID: "other")
+        let miss = try await database.previousEvidence(target: first, configuration: changed)
+        XCTAssertNil(miss)
+        let newID = configuration.embedding.derivationID
+        let newVersion = SegmentIndexer.inputVersion(for: configuration)
+        try await database.reconcileIndexJobs(embeddingModelID: newID, inputVersion: newVersion)
+        let next = try unwrapTarget(try await database.claimNextIndexJob())
+        let old = try await database.previousEvidence(target: next, configuration: configuration)
+        let reuse = try XCTUnwrap(old)
+        XCTAssertEqual(reuse.transcripts, rows)
+        XCTAssertEqual(try digest(reuse.transcripts), reuse.digest)
+        var timing = rows
+        timing[0] = .init(text: rows[0].text, language: "zh", startMS: 2, endMS: 100, timingSource: "coarse")
+        XCTAssertNotEqual(try digest(timing), proof)
+        try Data([3, 4, 6]).write(to: url)
+        XCTAssertNotEqual(try digest(rows), proof)
+        try Data([3, 4, 5]).write(to: url)
+        try await database.commitVerifiedIndexOutput(
+            claim: next.job.claimToken, segmentID: next.segment.id, output: output(newID),
+            inputVersion: newVersion, evidenceDigest: proof, reuse: reuse
+        )
+        let stale = try await database.cachedDescription(segmentID: next.segment.id, inputVersion: "same")
+        XCTAssertNil(stale)
+        let second = try unwrapTarget(try await database.claimNextDescribeJob())
+        let previous = try await database.descriptionReuseCandidate(
+            segmentID: next.segment.id, fingerprint: next.asset.fingerprint, modelID: "vision", promptVersion: "prompt"
+        )
+        let candidate = try XCTUnwrap(previous)
+        do {
+            try await commitDescription(second, .init(value: candidate.value, requestDigest: "bad", reusedRunID: candidate.runID))
+            XCTFail("修改后的请求不得绑定旧描述")
+        } catch MediaDatabaseDerivationError.descriptionInputChanged {}
+        try await commitDescription(second, .init(value: candidate.value, requestDigest: candidate.digest, reusedRunID: candidate.runID))
+        try await database.reconcileDescribeJobs()
+        let progress = try await database.describeProgress()
+        XCTAssertEqual(progress.pending, 0)
+        let results = try await database.literalSearch(query: "原始画面", limit: 100)
+        XCTAssertEqual(results.count, 1)
+        let lookup = try await database.searchContext(segmentID: next.segment.id)
+        XCTAssertEqual(lookup?.evidence.count, 13)
+        try await database.requeueDescription(segmentID: next.segment.id)
+        let manual = try await database.descriptionReuseCandidate(
+            segmentID: next.segment.id, fingerprint: next.asset.fingerprint, modelID: "vision", promptVersion: "prompt"
+        )
+        XCTAssertNil(manual)
     }
 
     func testDescriptionCommitRejectsChangedEvidenceRevision() async throws {

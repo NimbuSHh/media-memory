@@ -149,7 +149,7 @@ public struct MediaScanner: Sendable {
         }
         let firstPass = try enumerateCandidates(root: root)
         return MediaScanEnumeration(
-            candidates: firstPass.candidates.map(\.info),
+            candidates: firstPass.candidates,
             skippedFileCount: firstPass.skippedCount,
             errors: firstPass.errors
         )
@@ -207,68 +207,20 @@ public struct MediaScanner: Sendable {
     }
 
     public func scan(rootURL: URL) async throws -> MediaScanResult {
-        try Task.checkCancellation()
-        let root = rootURL.standardizedFileURL
-        let rootValues = try root.resourceValues(forKeys: [.isDirectoryKey])
-        guard rootValues.isDirectory == true else {
-            throw MediaScanError.invalidRoot(root.path)
-        }
-
-        let firstPass = try enumerateCandidates(root: root)
-        try await Task.sleep(for: .milliseconds(750))
-
-        var assets: [ScannedMediaAsset] = []
-        var unstableCount = 0
-        var errors = firstPass.errors
-
-        for candidate in firstPass.candidates {
-            try Task.checkCancellation()
-            do {
-                let secondSnapshot = try FileFingerprint.snapshot(for: candidate.url)
-                guard secondSnapshot == candidate.snapshot else {
-                    unstableCount += 1
-                    continue
-                }
-                let inspection = await inspect(
-                    candidate.url,
-                    root: root,
-                    snapshot: secondSnapshot
-                )
-                if let asset = inspection.asset {
-                    assets.append(asset)
-                }
-                if let error = inspection.error {
-                    errors.append(error)
-                }
-            } catch {
-                errors.append("\(candidate.url.path)：\(error.localizedDescription)")
-            }
-        }
-
-        return MediaScanResult(
-            assets: assets.sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending },
-            unstableFileCount: unstableCount,
-            skippedFileCount: firstPass.skippedCount,
-            errors: errors
-        )
-    }
-
-    private struct Candidate {
-        let url: URL
-        let info: MediaScanCandidate
-
-        var snapshot: MediaFileSnapshot {
-            MediaFileSnapshot(
-                fileSize: info.fileSize,
-                modificationDate: info.modificationDate,
-                fileIdentifier: info.fileIdentifier
+        try await PipelineTiming.measure("scan", id: "root") {
+            let enumeration = try await enumerateRoot(rootURL: rootURL)
+            // 全量仍探测所有候选，只有轻量刷新可以根据元数据过滤。
+            let inspected = try await probeFiles(rootURL: rootURL, candidates: enumeration.candidates)
+            return MediaScanResult(
+                assets: inspected.assets, unstableFileCount: inspected.unstableFileCount,
+                skippedFileCount: enumeration.skippedFileCount, errors: enumeration.errors + inspected.errors
             )
         }
     }
 
     private func enumerateCandidates(
         root: URL
-    ) throws -> (candidates: [Candidate], skippedCount: Int, errors: [String]) {
+    ) throws -> (candidates: [MediaScanCandidate], skippedCount: Int, errors: [String]) {
         let keys: [URLResourceKey] = [
             .isDirectoryKey,
             .isRegularFileKey,
@@ -290,12 +242,13 @@ public struct MediaScanner: Sendable {
             return ([], 0, [MediaScanError.invalidRoot(root.path).localizedDescription])
         }
 
-        var candidates: [Candidate] = []
+        let keySet = Set(keys)
+        var candidates: [MediaScanCandidate] = []
         var skippedCount = 0
         for case let url as URL in enumerator {
             try Task.checkCancellation()
             do {
-                let values = try url.resourceValues(forKeys: Set(keys))
+                let values = try url.resourceValues(forKeys: keySet)
                 if values.isSymbolicLink == true {
                     enumerator.skipDescendants()
                     skippedCount += 1
@@ -312,15 +265,12 @@ public struct MediaScanner: Sendable {
                 }
                 let snapshot = try FileFingerprint.snapshot(for: url)
                 candidates.append(
-                    Candidate(
-                        url: url.standardizedFileURL,
-                        info: MediaScanCandidate(
-                            relativePath: makeRelativePath(url: url, root: root),
-                            standardizedPath: url.standardizedFileURL.path,
-                            fileIdentifier: snapshot.fileIdentifier,
-                            fileSize: snapshot.fileSize,
-                            modificationDate: snapshot.modificationDate
-                        )
+                    MediaScanCandidate(
+                        relativePath: makeRelativePath(url: url, root: root),
+                        standardizedPath: url.standardizedFileURL.path,
+                        fileIdentifier: snapshot.fileIdentifier,
+                        fileSize: snapshot.fileSize,
+                        modificationDate: snapshot.modificationDate
                     )
                 )
             } catch {

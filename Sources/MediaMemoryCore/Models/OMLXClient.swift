@@ -1,9 +1,23 @@
+import CryptoKit
 import Foundation
 
 public struct ModelTranscription: Decodable, Equatable, Sendable {
     public let text: String
     public let language: String?
     public let duration: Double?
+}
+
+/// 仅后台描述参与跨修订复用。仅完整、未协商降级的模型请求可以提供证明。
+struct VerifiedDescription: Sendable {
+    let value: SegmentDescription
+    let requestDigest: String?
+    let reusedRunID: String?
+
+    struct Candidate: Sendable {
+        let runID: String
+        let digest: String
+        let value: SegmentDescription
+    }
 }
 
 public struct TimedImageInput: Equatable, Sendable {
@@ -173,6 +187,16 @@ public actor HTTPModelClient {
         evidenceText: String,
         modelID: String
     ) async throws -> SegmentDescription {
+        try await verifiedDescription(
+            endpointURL: endpointURL, apiKey: apiKey, kind: kind, images: images,
+            evidenceText: evidenceText, modelID: modelID, candidate: nil, verify: false
+        ).value
+    }
+
+    func verifiedDescription(
+        endpointURL: URL, apiKey: String, kind: MediaKind, images: [TimedImageInput],
+        evidenceText: String, modelID: String, candidate: VerifiedDescription.Candidate?, verify: Bool
+    ) async throws -> VerifiedDescription {
         let systemPrompt: String
         let leadText: String
         let imageLabel: (Int64) -> String
@@ -255,11 +279,20 @@ public actor HTTPModelClient {
             if repairing && !rejected.contains(.schema) {
                 payload["response_format"] = VisualDescriptionOutput.format
             }
-            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            // 序列化一次。直接核对真实请求体，包含提示、所有时间标签、完整图像和生成参数。
+            let canVerify = verify && !repairing && rejected.isEmpty
+            let body = try JSONSerialization.data(withJSONObject: payload, options: canVerify ? [.sortedKeys] : [])
+            let digest = canVerify ? Data(SHA256.hash(data: body)).base64EncodedString() : nil
+            if let candidate, let digest, candidate.digest == digest {
+                try Task.checkCancellation()
+                return VerifiedDescription(value: candidate.value, requestDigest: digest, reusedRunID: candidate.runID)
+            }
+            request.httpBody = body
             do {
                 let data = try await responseData(for: request)
                 try Task.checkCancellation()
-                return try VisualDescriptionOutput.readCompletion(data, requestedModelID: modelID)
+                let value = try VisualDescriptionOutput.readCompletion(data, requestedModelID: modelID)
+                return VerifiedDescription(value: value, requestDigest: digest, reusedRunID: nil)
             } catch let ModelServiceError.httpStatus(status, body) {
                 guard let option = ChatGenerationOptions.rejection(status: status, body: body, payload: payload) else {
                     throw ModelServiceError.httpStatus(status, body)

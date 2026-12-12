@@ -136,6 +136,13 @@ public enum TimelineFeatureExtractor {
         assetURL: URL,
         configuration: TimelineFeatureExtractionConfiguration = .init()
     ) async throws -> TimelineFeatureExtractionResult {
+        try await extract(assetURL: assetURL, configuration: configuration, wholeClip: nil)
+    }
+
+    static func extract(
+        assetURL: URL, configuration: TimelineFeatureExtractionConfiguration,
+        wholeClip: (url: URL, durationMS: Int64)?
+    ) async throws -> TimelineFeatureExtractionResult {
         let configuration = normalizedConfiguration(configuration)
         let asset = AVURLAsset(url: assetURL)
         async let duration = asset.load(.duration)
@@ -163,10 +170,17 @@ public enum TimelineFeatureExtractor {
 
         let silence: [TimelineFeatureCandidate]
         if let audioTrack = loadedAudioTracks.first {
+            let audio: URL?
+            if let wholeClip, wholeClip.durationMS == durationMS, (1...15_000).contains(durationMS),
+               CMTimeCompare(loadedDuration, CMTime(value: durationMS, timescale: 1_000)) == 0 {
+                audio = wholeClip.url
+            } else {
+                audio = nil
+            }
             silence = try await extractSilenceCandidates(
                 asset: asset,
                 track: audioTrack,
-                configuration: configuration
+                configuration: configuration, audio: audio, durationMS: durationMS
             )
         } else {
             silence = []
@@ -359,23 +373,15 @@ public enum TimelineFeatureExtractor {
         return Int((durationMS - 1) / interval + 1)
     }
 
-    private static func extractSilenceCandidates(
+    static func extractSilenceCandidates(
         asset: AVAsset,
         track: AVAssetTrack,
-        configuration: TimelineFeatureExtractionConfiguration
+        configuration: TimelineFeatureExtractionConfiguration, audio: URL?, durationMS: Int64
     ) async throws -> [TimelineFeatureCandidate] {
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(
             track: track,
-            outputSettings: [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: audioSampleRate,
-                AVNumberOfChannelsKey: 1,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsBigEndianKey: false,
-                AVLinearPCMIsNonInterleaved: false
-            ]
+            outputSettings: AudioSegmentExtractor.pcmSettings()
         )
         output.alwaysCopiesSampleData = false
         guard reader.canAdd(output) else {
@@ -396,6 +402,9 @@ public enum TimelineFeatureExtractor {
             var silenceStartMS: Int64?
             var lastAudioEndMS: Int64?
             var accumulator: PCMEnergyAccumulator?
+            let partial = audio?.appendingPathExtension("partial.wav")
+            defer { if let partial { try? FileManager.default.removeItem(at: partial) } }
+            var writer = partial.flatMap { try? WholeClipAudioWriter(url: $0, durationMS: durationMS) }
 
             while reader.status == .reading {
                 try Task.checkCancellation()
@@ -436,6 +445,9 @@ public enum TimelineFeatureExtractor {
                     sampleRate: sampleRate
                 )
                 let pcm = try decodedPCMSamples(sample)
+                if writer?.append(sample, rate: sampleRate, start: startSampleTime, count: pcm.count) == false {
+                    writer = nil
+                }
                 var active = accumulator!
                 let batch = try active.append(pcm, at: startSampleTime)
                 accumulator = active
@@ -491,6 +503,9 @@ public enum TimelineFeatureExtractor {
                     minimumDurationMS: configuration.minimumSilenceDurationMS,
                     into: &candidates
                 )
+            }
+            if let writer, let audio, let partial, await writer.finish() {
+                try? FileManager.default.moveItem(at: partial, to: audio)
             }
             return candidates
         } onCancel: {

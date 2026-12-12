@@ -63,6 +63,12 @@ public actor SegmentIndexer {
         for configuration: ModelConfiguration,
         kind: MediaKind
     ) -> String {
+        inputVersion(for: configuration, kind: kind, embeddingID: configuration.embedding.derivationID)
+    }
+
+    static func inputVersion(
+        for configuration: ModelConfiguration, kind: MediaKind, embeddingID: String
+    ) -> String {
         switch kind {
         case .video:
             let source = [
@@ -71,7 +77,7 @@ public actor SegmentIndexer {
                 "vision-ocr-v1",
                 configuration.asr.derivationID,
                 configuration.aligner.derivationID,
-                configuration.embedding.derivationID
+                embeddingID
             ].joined(separator: "|")
             return SHA256.hash(data: Data(source.utf8))
                 .map { String(format: "%02x", $0) }
@@ -81,7 +87,7 @@ public actor SegmentIndexer {
                 "image-v1",
                 frameSelectionVersion,
                 "vision-ocr-v1",
-                configuration.embedding.derivationID
+                embeddingID
             ].joined(separator: "|")
             return SHA256.hash(data: Data(source.utf8))
                 .map { String(format: "%02x", $0) }
@@ -241,6 +247,9 @@ public actor SegmentIndexer {
                         }
                         continue laneLoop
                     }
+                } catch MediaDatabaseDerivationError.evidenceInputChanged {
+                    try await returnToQueue(target.job.claimToken, stage: "input_changed")
+                    continue
                 } catch MediaDatabaseDerivationError.missingTarget {
                     // A scan may temporarily mark an asset unavailable while this
                     // atomic commit is waiting. Keep the job pending; claim queries
@@ -306,6 +315,7 @@ public actor SegmentIndexer {
         let sourceURL: URL
         let audioURL: URL?
         let frames: [FrameSample]
+        let reuse: EvidenceReuse?
     }
 
     private struct PrefetchEntry {
@@ -330,7 +340,9 @@ public actor SegmentIndexer {
                     // 打断对它结果的等待。显式把取消转发进去，等待就能随
                     // 暂停立即结束，而不是等预读自然跑完。
                     return try await withTaskCancellationHandler {
-                        try await entry.task.value
+                        let inputs = try await entry.task.value
+                        PipelineTiming.mark("segment_prefetch_hit", id: target.segment.id)
+                        return inputs
                     } onCancel: {
                         entry.task.cancel()
                     }
@@ -348,38 +360,64 @@ public actor SegmentIndexer {
         return try await prepareInputs(target: target, onEvent: onEvent)
     }
 
+    /// 预读和正常认领共用相同的前处理逻辑。预读不更新任务状态。
     private func prepareInputs(
         target: SegmentIndexTarget,
-        onEvent: EventHandler?
+        onEvent: EventHandler?,
+        prefetchDirectory: URL? = nil
     ) async throws -> PreparedInputs {
         try Task.checkCancellation()
         let sourceURL = try await sourceCache.localURL(for: target.asset)
         try await sourceCache.validateLocalURL(sourceURL, for: target.asset)
-
-        let runDirectory = workRoot
+        let runDirectory = prefetchDirectory ?? workRoot
             .appending(path: "Runs", directoryHint: .isDirectory)
             .appending(path: target.job.id, directoryHint: .isDirectory)
             .appending(path: String(target.job.attemptCount), directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: runDirectory, withIntermediateDirectories: true)
+        var complete = false
+        defer { if !complete { try? FileManager.default.removeItem(at: runDirectory) } }
 
-        var audioURL: URL?
-        if target.asset.audioTrackCount > 0 {
-            try await stage("audio", target: target, onEvent: onEvent)
-            let destination = runDirectory.appending(path: "audio.wav")
-            _ = try await extractAudio(target: target, destination: destination)
-            audioURL = destination
+        let directory = runDirectory.appending(path: "frames", directoryHint: .isDirectory)
+        var frames: [FrameSample]?
+        var reuse: EvidenceReuse?
+        if PipelineOptions.evidenceReuse,
+           let prior = try? await database.previousEvidence(target: target, configuration: configuration),
+           let source = await sourceCache.verifiedDigest(for: target.asset, url: sourceURL) {
+            let decoded = try await extractFrames(target: target, destination: directory)
+            frames = decoded
+            let digest = try? EvidenceReuse.digest(
+                source: source, segment: target.segment, frames: decoded,
+                thumbnails: prior.thumbnails, workRoot: workRoot,
+                transcripts: prior.transcripts, ocr: prior.ocr
+            )
+            if digest == prior.digest { reuse = prior }
         }
-
-        let frames = try await extractFrames(
-            target: target,
-            destination: runDirectory.appending(path: "frames", directoryHint: .isDirectory)
-        )
-        return PreparedInputs(
-            runDirectory: runDirectory,
-            sourceURL: sourceURL,
-            audioURL: audioURL,
-            frames: frames
-        )
+        try Task.checkCancellation()
+        var audioURL: URL?
+        if reuse == nil, target.asset.audioTrackCount > 0 {
+            if prefetchDirectory == nil { try await stage("audio", target: target, onEvent: onEvent) }
+            let destination = runDirectory.appending(path: "audio.wav")
+            let mode = PipelineOptions.audio
+            let staged = mode == .verify ? runDirectory.appending(path: "verify.wav") : destination
+            let available = mode != .off ? await sourceCache.takeAudio(for: target, destination: staged) : false
+            if available && mode == .reuse {
+                PipelineTiming.mark("audio_reused", id: target.segment.id)
+                audioURL = destination
+            } else {
+                audioURL = try await extractAudio(target: target, destination: destination)
+                if available {
+                    let equal = FileManager.default.contentsEqual(atPath: destination.path, andPath: staged.path)
+                    PipelineTiming.mark(equal ? "audio_equal" : "audio_mismatch", id: target.segment.id)
+                    try? FileManager.default.removeItem(at: staged)
+                } else if mode != .off {
+                    PipelineTiming.mark("audio_fallback", id: target.segment.id)
+                }
+            }
+        }
+        if frames == nil { frames = try await extractFrames(target: target, destination: directory) }
+        complete = true
+        return PreparedInputs(runDirectory: runDirectory, sourceURL: sourceURL,
+                              audioURL: audioURL, frames: frames ?? [], reuse: reuse)
     }
 
     private func startPrefetch() async {
@@ -398,36 +436,8 @@ public actor SegmentIndexer {
             directory: directory,
             task: Task(priority: .utility) { [weak self] in
                 guard let self else { throw CancellationError() }
-                return try await self.prepareInputsForPrefetch(target: next, directory: directory)
+                return try await self.prepareInputs(target: next, onEvent: nil, prefetchDirectory: directory)
             }
-        )
-    }
-
-    /// 预读与现场准备共用提取逻辑，但产物放在专用目录，且不写任务阶段事件。
-    private func prepareInputsForPrefetch(
-        target: SegmentIndexTarget,
-        directory: URL
-    ) async throws -> PreparedInputs {
-        try Task.checkCancellation()
-        let sourceURL = try await sourceCache.localURL(for: target.asset)
-        try await sourceCache.validateLocalURL(sourceURL, for: target.asset)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-
-        var audioURL: URL?
-        if target.asset.audioTrackCount > 0 {
-            let destination = directory.appending(path: "audio.wav")
-            _ = try await extractAudio(target: target, destination: destination)
-            audioURL = destination
-        }
-        let frames = try await extractFrames(
-            target: target,
-            destination: directory.appending(path: "frames", directoryHint: .isDirectory)
-        )
-        return PreparedInputs(
-            runDirectory: directory,
-            sourceURL: sourceURL,
-            audioURL: audioURL,
-            frames: frames
         )
     }
 
@@ -489,6 +499,40 @@ public actor SegmentIndexer {
         try? FileManager.default.removeItem(at: entry.directory)
     }
 
+    private func recognizeText(
+        target: SegmentIndexTarget, inputs: PreparedInputs, onEvent: EventHandler?
+    ) async throws -> [OCRObservationDraft] {
+        try Task.checkCancellation()
+        try await stage("ocr", target: target, onEvent: onEvent)
+        // OCR 是同步 CPU 工作：脱离本 actor 在低优先级线程执行，
+        // 避免长时间占用车道执行器，也避免与界面争抢核心。
+        let rawOCR = try await PipelineTiming.measure("ocr", id: target.segment.id) {
+            let ocrTask = Task.detached(priority: .utility) {
+                try VisionTextRecognizer.recognize(frames: inputs.frames)
+            }
+            return try await withTaskCancellationHandler {
+                try await ocrTask.value
+            } onCancel: {
+                ocrTask.cancel()
+            }
+        }
+        return rawOCR.compactMap { observation -> OCRObservationDraft? in
+            let start = max(target.segment.startMS, observation.startMS)
+            let end = min(target.segment.endMS, observation.endMS)
+            guard end > start else { return nil }
+            return OCRObservationDraft(
+                text: observation.text,
+                confidence: observation.confidence,
+                boxX: observation.boxX,
+                boxY: observation.boxY,
+                boxWidth: observation.boxWidth,
+                boxHeight: observation.boxHeight,
+                startMS: start,
+                endMS: end
+            )
+        }
+    }
+
     private func process(
         _ target: SegmentIndexTarget,
         inputs: PreparedInputs,
@@ -541,34 +585,13 @@ public actor SegmentIndexer {
         guard !inputs.frames.isEmpty else { throw SegmentIndexerError.noFrames }
         let representatives = FrameExtractor.representatives(from: inputs.frames)
 
-        try Task.checkCancellation()
-        try await stage("ocr", target: target, onEvent: onEvent)
-        // OCR 是同步 CPU 工作：脱离本 actor 在低优先级线程执行，
-        // 避免长时间占用车道执行器，也避免与界面争抢核心。
-        let rawOCR = try await PipelineTiming.measure("ocr", id: target.segment.id) {
-            let ocrTask = Task.detached(priority: .utility) {
-                try VisionTextRecognizer.recognize(frames: inputs.frames)
-            }
-            return try await withTaskCancellationHandler {
-                try await ocrTask.value
-            } onCancel: {
-                ocrTask.cancel()
-            }
-        }
-        let ocr = rawOCR.compactMap { observation -> OCRObservationDraft? in
-            let start = max(target.segment.startMS, observation.startMS)
-            let end = min(target.segment.endMS, observation.endMS)
-            guard end > start else { return nil }
-            return OCRObservationDraft(
-                text: observation.text,
-                confidence: observation.confidence,
-                boxX: observation.boxX,
-                boxY: observation.boxY,
-                boxWidth: observation.boxWidth,
-                boxHeight: observation.boxHeight,
-                startMS: start,
-                endMS: end
-            )
+        let ocr: [OCRObservationDraft]
+        if let reuse = inputs.reuse {
+            transcripts = reuse.transcripts
+            ocr = reuse.ocr
+            PipelineTiming.mark("evidence_reused", id: target.segment.id)
+        } else {
+            ocr = try await recognizeText(target: target, inputs: inputs, onEvent: onEvent)
         }
 
         try Task.checkCancellation()
@@ -592,9 +615,28 @@ public actor SegmentIndexer {
         try Task.checkCancellation()
         try await sourceCache.validateLocalURL(sourceURL, for: target.asset)
         try await stage("commit", target: target, onEvent: onEvent)
-        let previousFrames = try await database.segmentFrames(segmentID: target.segment.id)
-        let storedFrames = try await PipelineTiming.measure("frame_persist", id: target.segment.id) {
-            try persist(representatives: representatives, target: target)
+        let previousFrames: [SegmentFrameRecord]
+        let storedFrames: [SegmentFrameDraft]
+        var digest = inputs.reuse?.digest
+        if let reuse = inputs.reuse {
+            previousFrames = []
+            storedFrames = reuse.thumbnails
+        } else {
+            previousFrames = try await database.segmentFrames(segmentID: target.segment.id)
+            storedFrames = try await PipelineTiming.measure("frame_persist", id: target.segment.id) {
+                try persist(representatives: representatives, target: target)
+            }
+            if PipelineOptions.evidenceReuse,
+               let source = await sourceCache.verifiedDigest(for: target.asset, url: sourceURL) {
+                digest = try? EvidenceReuse.digest(
+                    source: source, segment: target.segment, frames: inputs.frames,
+                    thumbnails: storedFrames, workRoot: workRoot, transcripts: transcripts, ocr: ocr
+                )
+            }
+        }
+        if PipelineOptions.frames != .off, inputs.reuse == nil {
+            await sourceCache.offerFrames(representatives, stored: storedFrames,
+                                          segmentID: target.segment.id, asset: target.asset)
         }
         let output = SegmentIndexOutput(
             sourceFingerprint: target.asset.fingerprint,
@@ -609,15 +651,17 @@ public actor SegmentIndexer {
         )
         do {
             try await PipelineTiming.measure("evidence_commit", id: target.segment.id) {
-                try await database.commitIndexOutput(
+                try Task.checkCancellation()
+                try await database.commitVerifiedIndexOutput(
                     claim: target.job.claimToken,
                     segmentID: target.segment.id,
                     output: output,
-                    inputVersion: inputVersionByKind[target.asset.mediaKind]!
+                    inputVersion: inputVersionByKind[target.asset.mediaKind]!,
+                    evidenceDigest: digest, reuse: inputs.reuse
                 )
             }
         } catch {
-            removePersistedFrames(storedFrames)
+            if inputs.reuse == nil { removePersistedFrames(storedFrames) }
             throw error
         }
         removeObsoleteFrames(previousFrames, keeping: storedFrames)

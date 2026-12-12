@@ -146,6 +146,25 @@ final class CullingMediaInspectorTests: XCTestCase, @unchecked Sendable {
         catch { XCTAssertTrue(error is CancellationError) }
     }
 
+    func testComparisonJPEGUsesSamePixelsAndExistingBudget() async throws {
+        let directory = try InspectionTestDirectory()
+        let url = directory.url.appending(path: "comparison.png")
+        try writeImage(url: url)
+        let asset = try makeAsset(url)
+        let inspector = CullingMediaInspector(evidenceCacheByteLimit: 1_024 * 1_024, evidenceCacheEntryLimit: 2)
+        let evidence = try await inspector.autoPhotoEvidence(asset: asset, url: url, mode: .overview)
+        let start = await inspector.evidenceCacheUsage
+        let first = try await inspector.comparisonOverview(evidence)
+        let again = try await inspector.comparisonOverview(evidence)
+        let end = await inspector.evidenceCacheUsage
+        XCTAssertEqual(first, try CullingComparisonService.encode(evidence.overview, maximumDimension: 768))
+        XCTAssertEqual(first, again)
+        XCTAssertEqual(end.bytes, start.bytes + first.count)
+        await inspector.clearAnalysisEvidence(assetIDs: [asset.id])
+        let empty = await inspector.evidenceCacheUsage
+        XCTAssertEqual(empty.bytes, 0)
+    }
+
     func testEvidenceCacheEvictsByMemoryAndEntryLimits() async throws {
         let directory = try InspectionTestDirectory()
         let byteLimit = 160 * 120 * 4 * 2

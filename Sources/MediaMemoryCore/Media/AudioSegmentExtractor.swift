@@ -32,7 +32,7 @@ public enum AudioExtractionError: Error, LocalizedError, Sendable {
 /// 中间容器与 afconvert——任何解码失败都会带着明确原因抛出，
 /// 不会静默产出无法解析的音频文件。
 public enum AudioSegmentExtractor {
-    private static func pcmSettings() -> [String: Any] {[
+    static func pcmSettings() -> [String: Any] {[
         AVFormatIDKey: kAudioFormatLinearPCM,
         AVSampleRateKey: 16_000,
         AVNumberOfChannelsKey: 1,
@@ -152,5 +152,58 @@ private final class AudioExtractionCancellationHandle: @unchecked Sendable {
     func cancel() {
         reader.cancelReading()
         writer.cancelWriting()
+    }
+}
+
+/// 把静音检测读取的同一批 PCM 交给与独立提取相同的 WAV 编码器。
+/// 仅接受从零开始、连续、恰好覆盖整段的音频。写入背压或格式异常直接放弃交接。
+final class WholeClipAudioWriter {
+    private let writer: AVAssetWriter
+    private let input: AVAssetWriterInput
+    private let url: URL
+    private let endSample: Int64
+    private var sampleCount: Int64 = 0
+    private var complete = false
+
+    init(url: URL, durationMS: Int64) throws {
+        self.url = url
+        endSample = durationMS * 16
+        writer = try AVAssetWriter(outputURL: url, fileType: .wav)
+        input = AVAssetWriterInput(mediaType: .audio, outputSettings: AudioSegmentExtractor.pcmSettings())
+        input.expectsMediaDataInRealTime = false
+        guard writer.canAdd(input) else { throw AudioExtractionError.cannotCreateReaderOutput }
+        writer.add(input)
+        guard writer.startWriting() else { throw AudioExtractionError.cannotStart("短片音频") }
+        writer.startSession(atSourceTime: .zero)
+    }
+
+    static func accepts(rate: Double, presentation: CMTime, start: Int64, count: Int,
+                        previous: Int64, end: Int64) -> Bool {
+        rate == 16_000 && start == previous && start >= 0 && start < end && count > 0 &&
+            Int64(count) <= end - start && presentation.isNumeric &&
+            CMTimeCompare(presentation, CMTime(value: start, timescale: 16_000)) == 0
+    }
+
+    func append(_ buffer: CMSampleBuffer, rate: Double, start: Int64, count: Int) -> Bool {
+        guard Self.accepts(rate: rate, presentation: CMSampleBufferGetPresentationTimeStamp(buffer),
+                           start: start, count: count, previous: sampleCount, end: endSample),
+              input.isReadyForMoreMediaData, input.append(buffer) else { return false }
+        sampleCount += Int64(count)
+        return true
+    }
+
+    func finish() async -> Bool {
+        guard sampleCount == endSample, !Task.isCancelled else { return false }
+        input.markAsFinished()
+        await writer.finishWriting()
+        complete = writer.status == .completed && !Task.isCancelled
+        return complete
+    }
+
+    deinit {
+        if !complete {
+            if writer.status == .writing { writer.cancelWriting() }
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 }

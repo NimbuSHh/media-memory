@@ -1,0 +1,208 @@
+{
+  "date": "2026-12-12",
+  "source_and_tests_sha256": {
+    "baseline": "246879613197ed9df78cd279682d1a899a43e6e52168835ed532966b732e0d65",
+    "candidate": "fa635bcd5fd48ab7dd77492bd5ecd1cadfcb4edd822c3eee88e7bef987c76a85"
+  },
+  "sample_order_sha256": "4286e8cec948162595eb5531ee536e9237b06c45a0f6fdd6b33b0c690291425c",
+  "debug": {
+    "baseline": {
+      "passed": 529,
+      "skipped": 16,
+      "failed": 25
+    },
+    "candidate": {
+      "passed": 538,
+      "skipped": 22,
+      "failed": 25
+    },
+    "experimental": {
+      "passed": 538,
+      "skipped": 22,
+      "failed": 25
+    },
+    "same_failures": true,
+    "failure_records": 27
+  },
+  "release_targeted": {
+    "passed": 85
+  },
+  "python": {
+    "passed": 36
+  },
+  "database_release_medians": [
+    {
+      "action": "asset_delete",
+      "old_ms": 762.917417049408,
+      "new_ms": 30.753708124160767,
+      "speedup": 24.807
+    },
+    {
+      "action": "delete",
+      "rows": 164,
+      "already_migrated": 0,
+      "old_ms": 327.7657079696655,
+      "new_ms": 4.095667123794556,
+      "speedup": 80.027
+    },
+    {
+      "verified_segments": 1619
+    },
+    {
+      "query": "天空",
+      "hits": 400,
+      "segments": 221,
+      "old_ms": 32.0811665058136,
+      "new_ms": 2.3400834798812866,
+      "speedup": 13.709
+    },
+    {
+      "query": "海",
+      "hits": 309,
+      "segments": 246,
+      "old_ms": 38.14706254005432,
+      "new_ms": 5.705707907676697,
+      "speedup": 6.686
+    },
+    {
+      "query": "人",
+      "hits": 400,
+      "segments": 173,
+      "old_ms": 24.793729543685913,
+      "new_ms": 2.136167049407959,
+      "speedup": 11.607
+    },
+    {
+      "query": "旅行",
+      "hits": 3,
+      "segments": 3,
+      "old_ms": 4.783312559127808,
+      "new_ms": 4.337020397186279,
+      "speedup": 1.103
+    },
+    {
+      "query": "建筑",
+      "hits": 400,
+      "segments": 204,
+      "old_ms": 32.07754147052765,
+      "new_ms": 4.888187527656555,
+      "speedup": 6.562
+    },
+    {
+      "query": "白色",
+      "hits": 400,
+      "segments": 161,
+      "old_ms": 23.76856243610382,
+      "new_ms": 1.5094995498657227,
+      "speedup": 15.746
+    },
+    {
+      "query": "镜头",
+      "hits": 400,
+      "segments": 193,
+      "old_ms": 27.333229184150696,
+      "new_ms": 1.7637290954589844,
+      "speedup": 15.497
+    },
+    {
+      "query": "不太可能命中的完整词组",
+      "hits": 0,
+      "segments": 0,
+      "old_ms": 0.06022942066192627,
+      "new_ms": 0.060666441917419434,
+      "speedup": 0.993
+    },
+    {
+      "baseline_pending": 100
+    }
+  ],
+  "source_only_before_after_sampling_change": [
+    {
+      "completed": 16,
+      "total": 100,
+      "bytes": 3500733756,
+      "seconds": 39.029505294,
+      "budget_seconds": 35.96795221,
+      "source_copy_us": [
+        1399790,
+        1310104,
+        699693,
+        2703489,
+        2042480,
+        2131000,
+        2143862,
+        808446,
+        1970392,
+        2069100,
+        1387635,
+        745442,
+        1455203,
+        2666718,
+        1324350,
+        10065902
+      ],
+      "copy_verify_us": [
+        58869,
+        59338,
+        32624,
+        103108,
+        83854,
+        85939,
+        85418,
+        26165,
+        74611,
+        83194,
+        56084,
+        27116,
+        52205,
+        102529,
+        60717,
+        445558
+      ]
+    },
+    {
+      "completed": 16,
+      "total": 100,
+      "bytes": 3500733756,
+      "seconds": 37.79492249799999,
+      "budget_seconds": 35.96795221,
+      "source_copy_us": [
+        1329107,
+        1355785,
+        842989,
+        2735304,
+        2010134,
+        2060293,
+        2043986,
+        720415,
+        2184414,
+        2093728,
+        1324126,
+        831534,
+        1563247,
+        2641598,
+        1380465,
+        10290113
+      ],
+      "copy_verify_us": [
+        49326,
+        49518,
+        25368,
+        98658,
+        74511,
+        73246,
+        75717,
+        24765,
+        78698,
+        75703,
+        49922,
+        27293,
+        50597,
+        109211,
+        49672,
+        433263
+      ]
+    }
+  ],
+  "end_to_end_speedup": null
+}

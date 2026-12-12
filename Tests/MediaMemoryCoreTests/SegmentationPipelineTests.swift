@@ -43,7 +43,8 @@ final class SegmentationPipelineTests: XCTestCase {
                         path: "/tmp/reconciliation-window.mp4",
                         durationMS: 10_000,
                         fingerprint: "stable"
-                    )
+                    ),
+                    scannedAsset(path: "/tmp/z-next.mp4", durationMS: 10_000, fingerprint: "next")
                 ],
                 unstableFileCount: 0,
                 skippedFileCount: 0,
@@ -85,10 +86,16 @@ final class SegmentationPipelineTests: XCTestCase {
         )
 
         let description = try indexTarget(try await database.claimNextDescribeJob())
+        let next = try await database.nextSourceForPrefetch(after: description)
+        XCTAssertEqual(next?.relativePath, "z-next.mp4")
+        let stillBlocked = try await database.claimNextSegmentationJob()
+        XCTAssertEqual(stillBlocked, .idle)
         try await database.failIndexJob(
             claim: description.job.claimToken,
             message: "terminal fixture"
         )
+        let stale = try await database.nextSourceForPrefetch(after: description)
+        XCTAssertNil(stale)
         let activeAfterTerminalFailure = try await database.hasActiveProcessingWork(
             assetID: segmentation.asset.id,
             requiresEvidence: true,

@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 @preconcurrency import Vision
 
-public struct OCRObservationDraft: Equatable, Sendable {
+public struct OCRObservationDraft: Equatable, Sendable, Encodable {
     public let text: String
     public let confidence: Float
     public let boxX: Double

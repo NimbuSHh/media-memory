@@ -1144,26 +1144,9 @@ public actor MediaDatabase {
                 tokenize = 'trigram'
             );
 
-            CREATE TRIGGER IF NOT EXISTS transcript_segment_delete_fts
-            AFTER DELETE ON transcript_segment BEGIN
-                DELETE FROM evidence_fts
-                WHERE evidence_type = 'transcript' AND evidence_id = old.id;
-            END;
-
-            CREATE TRIGGER IF NOT EXISTS ocr_observation_delete_fts
-            AFTER DELETE ON ocr_observation BEGIN
-                DELETE FROM evidence_fts
-                WHERE evidence_type = 'ocr' AND evidence_id = old.id;
-            END;
-
-            CREATE TRIGGER IF NOT EXISTS segment_description_delete_fts
-            AFTER DELETE ON segment_description BEGIN
-                DELETE FROM evidence_fts
-                WHERE evidence_type = 'visual' AND segment_id = old.segment_id;
-            END;
-
             """
         )
+        try installEvidenceCleanup(connection)
         if version < 9 {
             // DDL 与版本号必须一起提交。列存在检查也让曾在旧实现中断于
             // ALTER TABLE 与 user_version 之间的数据库可以安全恢复。
@@ -1295,6 +1278,56 @@ public actor MediaDatabase {
         try connection.execute(
             "CREATE INDEX IF NOT EXISTS segment_asset_active ON segment(asset_id, is_active, ordinal)"
         )
+    }
+
+    /// 外键级联时，子触发器已看不到父片段。让父触发器一次清理全文索引，
+    /// 单独删除证据仍由子触发器负责。表结构和只读查询与 v11 兼容。
+    private static func installEvidenceCleanup(_ connection: SQLiteConnection) throws {
+        let installed = try connection.prepare(
+            """
+            SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN (
+                'segment_delete_fts', 'transcript_segment_delete_fts',
+                'ocr_observation_delete_fts', 'segment_description_delete_fts'
+            )
+            """
+        )
+        if try installed.step(), installed.integer(at: 0) == 4 { return }
+        try connection.inTransaction {
+            try connection.execute(
+                """
+                DROP TRIGGER IF EXISTS transcript_segment_delete_fts;
+                DROP TRIGGER IF EXISTS ocr_observation_delete_fts;
+                DROP TRIGGER IF EXISTS segment_description_delete_fts;
+
+                CREATE TRIGGER IF NOT EXISTS segment_delete_fts
+                AFTER DELETE ON segment BEGIN
+                    DELETE FROM evidence_fts WHERE segment_id = old.id;
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS transcript_segment_delete_fts
+                AFTER DELETE ON transcript_segment
+                WHEN EXISTS (SELECT 1 FROM segment WHERE id = old.segment_id) BEGIN
+                    DELETE FROM evidence_fts
+                    WHERE evidence_type = 'transcript' AND evidence_id = old.id;
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS ocr_observation_delete_fts
+                AFTER DELETE ON ocr_observation
+                WHEN EXISTS (SELECT 1 FROM segment WHERE id = old.segment_id) BEGIN
+                    DELETE FROM evidence_fts
+                    WHERE evidence_type = 'ocr' AND evidence_id = old.id;
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS segment_description_delete_fts
+                AFTER DELETE ON segment_description
+                WHEN EXISTS (SELECT 1 FROM segment WHERE id = old.segment_id) BEGIN
+                    DELETE FROM evidence_fts
+                    WHERE evidence_type = 'visual' AND segment_id = old.segment_id;
+                END;
+
+                """
+            )
+        }
     }
 
     private static func backfillVisualDescriptionFTS(

@@ -8,6 +8,15 @@ public struct FrameSample: Equatable, Sendable {
     public let timeMS: Int64
     public let imageURL: URL
     public let perceptualHash: UInt64
+    // 请求时刻、实际呈现时刻、持久化时刻三者一致才允许向描述车道交接。
+    let matchesRequest: Bool
+
+    init(timeMS: Int64, imageURL: URL, perceptualHash: UInt64, matchesRequest: Bool = true) {
+        self.timeMS = timeMS
+        self.imageURL = imageURL
+        self.perceptualHash = perceptualHash
+        self.matchesRequest = matchesRequest
+    }
 }
 
 public enum FrameExtractionError: Error, LocalizedError, Sendable {
@@ -111,7 +120,8 @@ public enum FrameExtractor {
                 let filename = String(format: "%012lld.jpg", actualMS)
                 let imageURL = destinationDirectory.appending(path: filename)
                 try writeJPEG(image, to: imageURL)
-                frames.append(FrameSample(timeMS: actualMS, imageURL: imageURL, perceptualHash: hash))
+                frames.append(FrameSample(timeMS: actualMS, imageURL: imageURL, perceptualHash: hash,
+                                          matchesRequest: actualMS == requestedMS && milliseconds(actualTime) == requestedMS))
                 lastHash = hash
             }
             return frames

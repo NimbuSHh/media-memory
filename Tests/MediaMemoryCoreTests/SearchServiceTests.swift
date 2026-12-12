@@ -3,6 +3,20 @@ import Foundation
 import XCTest
 
 final class SearchServiceTests: XCTestCase {
+    func testBatchedSearchIncludesSemanticOnlyCandidatesAcrossChunks() async throws {
+        let fixture = try await SearchFixture()
+        var ids = Set((0..<900).map { "absent-\($0)" })
+        ids.insert(fixture.segmentID)
+        let snapshot = try await fixture.database.searchCandidates(
+            query: "不存在的关键词", limit: 400, semanticIDs: ids
+        )
+        let detail = try await fixture.database.searchContext(segmentID: fixture.segmentID)
+        XCTAssertTrue(snapshot.matches.isEmpty)
+        XCTAssertEqual(snapshot.contexts.count, 1)
+        XCTAssertEqual(snapshot.contexts[fixture.segmentID]?.asset, detail?.asset)
+        XCTAssertEqual(snapshot.contexts[fixture.segmentID]?.segment, detail?.segment)
+    }
+
     func testSearchWithoutRuntimeReturnsLiteralResults() async throws {
         let fixture = try await SearchFixture()
         let search = SearchService(

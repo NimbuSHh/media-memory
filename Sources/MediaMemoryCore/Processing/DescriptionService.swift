@@ -76,7 +76,7 @@ public actor DescriptionService {
         ) {
             return cached
         }
-        let value = try await generate(prepared)
+        let value = try await generate(prepared).value
         try await database.saveDescription(
             segmentID: segmentID,
             sourceFingerprint: prepared.context.asset.fingerprint,
@@ -115,18 +115,21 @@ public actor DescriptionService {
             )
             return cached
         }
-        let value = try await generate(prepared)
-        try await database.commitDescription(
-            claim: target.job.claimToken,
-            segmentID: target.segment.id,
-            sourceFingerprint: prepared.context.asset.fingerprint,
-            expectedInputRevision: prepared.revision,
-            modelID: configuration.description.derivationID,
-            runtimeVersion: SegmentIndexer.runtimeVersion,
-            promptVersion: Self.promptVersion(for: prepared.context.asset.mediaKind),
-            inputVersion: prepared.inputVersion,
-            description: value
-        )
+        let value = try await generate(prepared, target: target)
+        try Task.checkCancellation()
+        try await PipelineTiming.measure("description_commit", id: target.segment.id) {
+            try await database.commitVerifiedDescription(
+                claim: target.job.claimToken,
+                segmentID: target.segment.id,
+                sourceFingerprint: prepared.context.asset.fingerprint,
+                expectedInputRevision: prepared.revision,
+                modelID: configuration.description.derivationID,
+                runtimeVersion: SegmentIndexer.runtimeVersion,
+                promptVersion: Self.promptVersion(for: prepared.context.asset.mediaKind),
+                inputVersion: prepared.inputVersion,
+                inference: value
+            )
+        }
         guard let saved = try await database.cachedDescription(
             segmentID: target.segment.id,
             inputVersion: prepared.inputVersion
@@ -143,32 +146,17 @@ public actor DescriptionService {
         let inputVersion: String
     }
 
-    /// Evidence and frames are committed atomically by the evidence lane. Reading
-    /// the unique embedding revision before and after gives this multi-query read
-    /// a stable snapshot without coupling either lane's lifecycle.
     private func prepareInput(
         segmentID: String,
         expectedRevision: String? = nil
     ) async throws -> PreparedDescriptionInput {
-        guard let before = try await database.descriptionInputRevision(segmentID: segmentID) else {
-            throw DescriptionServiceError.missingSegment
-        }
-        if let expectedRevision, before != expectedRevision {
-            throw MediaDatabaseDerivationError.descriptionInputChanged
-        }
-        guard let context = try await database.descriptionContext(segmentID: segmentID) else {
-            throw DescriptionServiceError.missingSegment
-        }
-        let frames = try await database.segmentFrames(segmentID: segmentID)
-        guard !frames.isEmpty else { throw DescriptionServiceError.missingFrames }
-        guard let after = try await database.descriptionInputRevision(segmentID: segmentID),
-              before == after else {
-            throw MediaDatabaseDerivationError.descriptionInputChanged
-        }
+        let (context, frames, revision) = try await database.descriptionInputs(
+            segmentID: segmentID, expectedRevision: expectedRevision
+        )
         return PreparedDescriptionInput(
             context: context,
             frames: frames,
-            revision: before,
+            revision: revision,
             inputVersion: Self.inputVersion(
                 context: context,
                 frames: frames,
@@ -177,15 +165,25 @@ public actor DescriptionService {
         )
     }
 
-    private func generate(_ input: PreparedDescriptionInput) async throws -> SegmentDescription {
+    private func generate(
+        _ input: PreparedDescriptionInput, target: SegmentIndexTarget? = nil
+    ) async throws -> VerifiedDescription {
         let kind = input.context.asset.mediaKind
-        return try await sourceCache.withLocalURL(for: input.context.asset) { [self] sourceURL in
-            let directory = workRoot
-                .appending(path: "DescriptionRuns", directoryHint: .isDirectory)
-                .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-            defer { try? FileManager.default.removeItem(at: directory) }
-            // 图片直接解码原图；视频从源重新抽取代表帧。
-            let extracted: [FrameSample] = try await PipelineTiming.measure("description_frames", id: input.context.segment.id) {
+        let directory = workRoot
+            .appending(path: "DescriptionRuns", directoryHint: .isDirectory)
+            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let extracted: [FrameSample] = try await sourceCache.withLocalURL(for: input.context.asset) { [sourceCache] sourceURL in
+            let mode = PipelineOptions.frames
+            let staged = mode == .verify ? directory.appending(path: "verify") : directory
+            let shared = mode != .off ? await sourceCache.takeFrames(
+                input.frames, segmentID: input.context.segment.id, asset: input.context.asset, destination: staged
+            ) : nil
+            if let shared, mode == .reuse {
+                PipelineTiming.mark("frames_reused", id: input.context.segment.id)
+                return shared
+            }
+            let original: [FrameSample] = try await PipelineTiming.measure("description_frames", id: input.context.segment.id) {
                 switch kind {
                 case .image:
                     return [
@@ -202,33 +200,59 @@ public actor DescriptionService {
                     )
                 }
             }
-            let timedImages = extracted.map {
-                TimedImageInput(timeMS: $0.timeMS, url: $0.imageURL)
+            if let shared {
+                let equal = shared.count == original.count && zip(shared, original).allSatisfy { previous, current in
+                    previous.timeMS == current.timeMS && FileManager.default.contentsEqual(
+                        atPath: previous.imageURL.path, andPath: current.imageURL.path
+                    )
+                }
+                PipelineTiming.mark(equal ? "frames_equal" : "frames_mismatch", id: input.context.segment.id)
+            } else if mode != .off {
+                PipelineTiming.mark("frames_fallback", id: input.context.segment.id)
             }
-            // 图片没有时间轴：证据不带时间区间标签。
-            let evidenceText: String
-            switch kind {
-            case .image:
-                evidenceText = input.context.evidence.map { evidence in
-                    let label = evidence.kind == .transcript ? "ASR" : "OCR"
-                    return "[\(label)] \(evidence.text)"
-                }.joined(separator: "\n")
-            case .video:
-                evidenceText = input.context.evidence.map { evidence in
-                    let label = evidence.kind == .transcript ? "ASR" : "OCR"
-                    return "[\(label) \(Self.format(evidence.startMS))–\(Self.format(evidence.endMS))] \(evidence.text)"
-                }.joined(separator: "\n")
-            }
-            return try await PipelineTiming.measure("description_model", id: input.context.segment.id) {
-                try await runtime.describe(
-                    kind: kind,
-                    images: timedImages,
-                    evidenceText: evidenceText.isEmpty
-                        ? (kind == .image ? "没有识别到 OCR 文本。" : "没有识别到 ASR 或 OCR 文本。")
-                        : evidenceText
-                )
-            }
+            return original
         }
+        try Task.checkCancellation()
+        if PipelineOptions.sourcePrefetch, let target,
+           let next = try? await database.nextSourceForPrefetch(after: target) {
+            await sourceCache.stageNextSource(after: target.asset, next: next)
+        }
+        let timedImages = extracted.map {
+            TimedImageInput(timeMS: $0.timeMS, url: $0.imageURL)
+        }
+        // 图片没有时间轴：证据不带时间区间标签。
+        let evidenceText: String
+        switch kind {
+        case .image:
+            evidenceText = input.context.evidence.map { evidence in
+                let label = evidence.kind == .transcript ? "ASR" : "OCR"
+                return "[\(label)] \(evidence.text)"
+            }.joined(separator: "\n")
+        case .video:
+            evidenceText = input.context.evidence.map { evidence in
+                let label = evidence.kind == .transcript ? "ASR" : "OCR"
+                return "[\(label) \(Self.format(evidence.startMS))–\(Self.format(evidence.endMS))] \(evidence.text)"
+            }.joined(separator: "\n")
+        }
+        let verify = target != nil && PipelineOptions.evidenceReuse
+        let candidate = verify ? try await database.descriptionReuseCandidate(
+            segmentID: input.context.segment.id,
+            fingerprint: input.context.asset.fingerprint,
+            modelID: configuration.description.derivationID,
+            promptVersion: Self.promptVersion(for: kind)
+        ) : nil
+        let result = try await PipelineTiming.measure("description_model", id: input.context.segment.id) {
+            try await runtime.verifiedDescription(
+                kind: kind,
+                images: timedImages,
+                evidenceText: evidenceText.isEmpty
+                    ? (kind == .image ? "没有识别到 OCR 文本。" : "没有识别到 ASR 或 OCR 文本。")
+                    : evidenceText,
+                candidate: candidate, verify: verify
+            )
+        }
+        if result.reusedRunID != nil { PipelineTiming.mark("description_reused", id: input.context.segment.id) }
+        return result
     }
 
     static func inputVersion(

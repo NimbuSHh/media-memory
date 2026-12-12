@@ -106,6 +106,37 @@ final class HTTPModelClientTests: XCTestCase {
         XCTAssertEqual(payload["temperature"] as? Int, 0)
     }
 
+    func testRequestProofTracksBytesTimeAndEvidenceButNotScratchPath() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = root.appending(path: "a.jpg")
+        let second = root.appending(path: "b.jpg")
+        try Data([1, 2, 3]).write(to: first)
+        try FileManager.default.copyItem(at: first, to: second)
+        let client = HTTPModelClient(session: makeSession())
+        func run(_ file: URL, _ time: Int64, _ text: String, _ candidate: VerifiedDescription.Candidate?) async throws -> VerifiedDescription {
+            try await client.verifiedDescription(
+                endpointURL: URL(string: "https://models.example/chat")!, apiKey: "test-key",
+                kind: .video, images: [.init(timeMS: time, url: file)], evidenceText: text,
+                modelID: "vision", candidate: candidate, verify: true
+            )
+        }
+        let output = try await run(first, 1_000, "原文", nil)
+        let candidate = VerifiedDescription.Candidate(
+            runID: "original", digest: try XCTUnwrap(output.requestDigest), value: output.value
+        )
+        let moved = try await run(second, 1_000, "原文", candidate)
+        XCTAssertEqual(moved.reusedRunID, "original")
+        let later = try await run(second, 2_000, "原文", candidate)
+        let edited = try await run(second, 1_000, "改动", candidate)
+        XCTAssertNil(later.reusedRunID)
+        XCTAssertNil(edited.reusedRunID)
+        try Data([1, 2, 4]).write(to: second)
+        let replacement = try await run(second, 1_000, "原文", candidate)
+        XCTAssertNil(replacement.reusedRunID)
+    }
+
     func testHTTPErrorPreservesStatusAndUsefulBody() async throws {
         let client = HTTPModelClient(session: makeSession())
         let audio = FileManager.default.temporaryDirectory

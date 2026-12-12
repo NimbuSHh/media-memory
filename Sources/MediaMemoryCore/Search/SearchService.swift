@@ -32,11 +32,11 @@ public actor SearchService {
     public func literalSearch(_ query: String, limit: Int = 20) async throws -> [SearchResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        let snapshot = try await database.literalSearchSnapshot(
+        let snapshot = try await database.searchCandidates(
             query: trimmed,
             limit: candidateLimit(for: limit)
         )
-        return try await assembleResults(
+        return try assembleResults(
             literal: snapshot.matches,
             semanticBySegment: [:],
             limit: limit,
@@ -59,10 +59,6 @@ public actor SearchService {
 
         for _ in 0..<3 {
             let before = try await database.dataVersion()
-            let snapshot = try await database.literalSearchSnapshot(
-                query: trimmed,
-                limit: candidateLimit(for: limit)
-            )
             let semanticBySegment: [String: Double]
             if let queryVector {
                 semanticBySegment = try await semanticMatches(
@@ -72,7 +68,10 @@ public actor SearchService {
             } else {
                 semanticBySegment = [:]
             }
-            let results = try await assembleResults(
+            let snapshot = try await database.searchCandidates(
+                query: trimmed, limit: candidateLimit(for: limit), semanticIDs: Set(semanticBySegment.keys)
+            )
+            let results = try assembleResults(
                 literal: snapshot.matches,
                 semanticBySegment: semanticBySegment,
                 limit: limit,
@@ -80,11 +79,13 @@ public actor SearchService {
             )
             let after = try await database.dataVersion()
             if before == after { return results }
+            PipelineTiming.mark("search_retry", id: "query")
             cachedRevision = nil
         }
 
         // Continuous background commits should never produce a mixed result.
         // The already-fast literal path has its own single WAL snapshot.
+        PipelineTiming.mark("search_literal_fallback", id: "query")
         return try await literalSearch(trimmed, limit: limit)
     }
 
@@ -92,8 +93,8 @@ public actor SearchService {
         literal: [LiteralSearchMatch],
         semanticBySegment: [String: Double],
         limit: Int,
-        snapshotContexts: [String: SegmentSearchContext]? = nil
-    ) async throws -> [SearchResult] {
+        snapshotContexts: [String: MediaDatabase.SearchCandidate]
+    ) throws -> [SearchResult] {
         let literalGroups = Dictionary(grouping: literal, by: \.segmentID)
         var literalOrder: [String: Int] = [:]
         for match in literal where literalOrder[match.segmentID] == nil {
@@ -105,17 +106,8 @@ public actor SearchService {
         var results: [SearchResult] = []
         results.reserveCapacity(candidateIDs.count)
         for segmentID in candidateIDs {
-            // 快照 contexts 覆盖全部字面命中（同一读事务取出）；只有
-            // 纯语义候选才逐个补查，避免每个候选一次库往返。
-            let context: SegmentSearchContext?
-            if let cached = snapshotContexts?[segmentID] {
-                context = cached
-            } else {
-                context = try await database.searchContext(segmentID: segmentID)
-            }
-            guard let context else {
-                continue
-            }
+            try Task.checkCancellation()
+            guard let context = snapshotContexts[segmentID] else { continue }
             let literalMatches = literalGroups[segmentID] ?? []
             let literalScore = Self.literalRelevance(rank: literalOrder[segmentID])
             let semanticScore = semanticBySegment[segmentID]

@@ -46,3 +46,7 @@ id_ed25519
 
 # Local ZCode session state
 .zcode/
+
+# Python bytecode
+__pycache__/
+*.py[cod]

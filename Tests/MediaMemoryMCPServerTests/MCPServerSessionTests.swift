@@ -282,6 +282,7 @@ final class MCPServerSessionTests: XCTestCase {
         let text = try XCTUnwrap(content.first?["text"] as? String)
         XCTAssertTrue(text.contains("处理队列"))
         XCTAssertTrue(text.contains("排队中"))
+        XCTAssertTrue(text.contains("待处理任务 2"))
     }
 
     func testUnknownToolIsInvalidParams() async throws {

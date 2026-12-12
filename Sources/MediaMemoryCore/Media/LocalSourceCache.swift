@@ -31,8 +31,8 @@ public enum LocalSourceCacheError: Error, LocalizedError, Sendable {
 /// Keeps exactly one verified source-video snapshot on local storage.
 ///
 /// The cache is shared by segmentation, evidence extraction, and description.
-/// A different asset cannot replace the current entry while it still has active
-/// jobs; AppModel releases the entry only after all jobs for that asset finish.
+/// Queue ownership is released only after all jobs finish. Once the last
+/// description has its own images, the single slot can stage the next source.
 public actor LocalSourceCache {
     public typealias AvailableCapacity = @Sendable (URL) throws -> Int64
     public typealias AuthorizeSource = @Sendable (MediaAssetRecord) async throws -> Void
@@ -46,6 +46,7 @@ public actor LocalSourceCache {
         let url: URL
         let fileSize: Int64
         let contentFingerprint: String
+        let fullSHA256: String
     }
 
     private struct FullCopyDigest: Equatable, Sendable {
@@ -60,6 +61,11 @@ public actor LocalSourceCache {
     private let authorizeSource: AuthorizeSource
     private let operationGate = AsyncOperationGate()
     private var entry: Entry?
+    private var stagingTask: Task<Void, Never>?
+    private var stagingOwner: String?
+    private var staged = false
+    private var audioTransfer: (url: URL, endMS: Int64, digest: SHA256.Digest)?
+    private var frameTransfer: FrameTransfer?
     private var activeLeaseCount = 0
     private var leaseWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -146,7 +152,63 @@ public actor LocalSourceCache {
         }
     }
 
-    private func materializeLocalURL(for asset: MediaAssetRecord) async throws -> URL {
+    /// 不在这里切换任务所有权。预读失败留给真正认领后的普通路径分类及重试。
+    func stageNextSource(after current: MediaAssetRecord, next: MediaAssetRecord) {
+        guard stagingTask == nil, !staged, stagingOwner == nil,
+              current.id != next.id, current.rootID == next.rootID,
+              entry?.assetID == current.id, entry?.fingerprint == current.fingerprint,
+              activeLeaseCount == 0, !Task.isCancelled else { return }
+        stagingTask = Task(priority: .utility) {
+            await stageIfIdle(current: current, next: next)
+            stagingTask = nil
+        }
+    }
+
+    private func stageIfIdle(current: MediaAssetRecord, next: MediaAssetRecord) async {
+        do { try await operationGate.acquire() } catch { return }
+        if !Task.isCancelled, entry?.assetID == current.id,
+           entry?.fingerprint == current.fingerprint, activeLeaseCount == 0 {
+            stagingOwner = current.id
+            do {
+                _ = try await PipelineTiming.measure("source_prefetch", id: next.id) {
+                    try await materializeLocalURL(for: next, prefetch: true)
+                }
+                staged = true
+            } catch {
+                // 仅隐藏预读。原任务的完成、失败和暂停仍由正常流程处理。
+            }
+        }
+        await operationGate.release()
+    }
+
+    func waitForStaging() async { await stagingTask?.value }
+
+    func cancelStaging() async {
+        stagingTask?.cancel()
+        await waitForStaging()
+    }
+
+    private func materializeLocalURL(for asset: MediaAssetRecord, prefetch: Bool = false) async throws -> URL {
+        // 预读之后可能发生重排、撤权或换片。按真实认领重新授权并核对源。
+        if staged {
+            staged = false
+            if let entry, entry.assetID == asset.id, entry.fingerprint == asset.fingerprint {
+                do {
+                    try await authorizeSource(asset)
+                    try Task.checkCancellation()
+                    let url = URL(fileURLWithPath: asset.standardizedPath).standardizedFileURL
+                    let snapshot = try FileFingerprint.snapshot(for: url)
+                    let fingerprints = try FileFingerprint.fingerprints(for: url, snapshot: snapshot)
+                    guard fingerprints.light == asset.fingerprint, fingerprints.content == entry.contentFingerprint
+                    else { throw LocalSourceCacheError.sourceChanged }
+                } catch {
+                    self.entry = nil
+                    try removeAllFiles()
+                    try Task.checkCancellation()
+                }
+            }
+        }
+        if !prefetch { stagingOwner = nil }
         if let entry,
            entry.assetID == asset.id,
            entry.fingerprint == asset.fingerprint {
@@ -193,10 +255,8 @@ public actor LocalSourceCache {
         try Task.checkCancellation()
         let sourceURL = URL(fileURLWithPath: asset.standardizedPath).standardizedFileURL
         let before = try FileFingerprint.snapshot(for: sourceURL)
-        let beforeFingerprint = try FileFingerprint.lightFingerprint(for: sourceURL, snapshot: before)
-        let sourceContentFingerprint = try FileFingerprint.sampledContentFingerprint(
-            for: sourceURL,
-            snapshot: before
+        let (beforeFingerprint, sourceContentFingerprint) = try FileFingerprint.fingerprints(
+            for: sourceURL, snapshot: before
         )
         guard beforeFingerprint == asset.fingerprint else {
             throw LocalSourceCacheError.sourceChanged
@@ -266,7 +326,8 @@ public actor LocalSourceCache {
                 fingerprint: asset.fingerprint,
                 url: finalURL,
                 fileSize: before.fileSize,
-                contentFingerprint: sourceContentFingerprint
+                contentFingerprint: sourceContentFingerprint,
+                fullSHA256: cachedDigest.sha256
             )
             return finalURL
         } catch {
@@ -276,11 +337,20 @@ public actor LocalSourceCache {
     }
 
     public func cachedAssetID() -> String? {
+        if let stagingOwner { return stagingOwner }
+        if staged { return nil }
         guard let entry, FileManager.default.fileExists(atPath: entry.url.path) else {
             self.entry = nil
             return nil
         }
         return entry.assetID
+    }
+
+    /// 仅在同一份已经过全量回读校验的原片上生成可复用的派生证明。
+    func verifiedDigest(for asset: MediaAssetRecord, url: URL) -> String? {
+        guard let entry, entry.url == url, entry.assetID == asset.id,
+              entry.fingerprint == asset.fingerprint else { return nil }
+        return entry.fullSHA256
     }
 
     public func validateLocalURL(_ url: URL, for asset: MediaAssetRecord) throws {
@@ -303,7 +373,7 @@ public actor LocalSourceCache {
     ) async throws -> Bool {
         try await operationGate.acquire()
         do {
-            guard entry?.assetID == assetID else {
+            guard (stagingOwner ?? entry?.assetID) == assetID else {
                 await operationGate.release()
                 return false
             }
@@ -316,8 +386,12 @@ public actor LocalSourceCache {
                 await operationGate.release()
                 return false
             }
-            try removeAllFiles()
-            entry = nil
+            if !staged || entry?.assetID == assetID {
+                try removeAllFiles()
+                entry = nil
+                staged = false
+            }
+            stagingOwner = nil
             await operationGate.release()
             return true
         } catch {
@@ -327,11 +401,14 @@ public actor LocalSourceCache {
     }
 
     public func removeAll() async throws {
+        stagingTask?.cancel()
         try await operationGate.acquire()
         do {
             await waitForLeases()
             try removeAllFiles()
             entry = nil
+            staged = false
+            stagingOwner = nil
             await operationGate.release()
         } catch {
             await operationGate.release()
@@ -346,7 +423,93 @@ public actor LocalSourceCache {
         try FileManager.default.removeItem(at: root)
     }
 
+    /// 只有一个待交接片段。源副本目录拥有硬链接，交接后由描述任务独占。
+    /// 跨卷或空间不足等任何问题都退回原始取帧路径。
+    private struct FrameTransfer {
+        let directory: URL
+        let segmentID: String
+        let frames: [SegmentFrameDraft]
+        let digests: [SHA256.Digest]
+    }
+
+    func offerFrames(
+        _ images: [FrameSample], stored: [SegmentFrameDraft],
+        segmentID: String, asset: MediaAssetRecord
+    ) {
+        guard let entry, entry.assetID == asset.id, entry.fingerprint == asset.fingerprint,
+              !images.isEmpty, images.count == stored.count,
+              zip(images, stored).allSatisfy({ image, frame in
+                  image.matchesRequest && image.timeMS == frame.timeMS && image.perceptualHash == frame.perceptualHash
+              }) else { return }
+        let files = FileManager.default
+        if let old = frameTransfer { try? files.removeItem(at: old.directory) }
+        frameTransfer = nil
+        let directory = entry.url.deletingLastPathComponent().appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        do {
+            try files.createDirectory(at: directory, withIntermediateDirectories: false)
+            var digests = [SHA256.Digest]()
+            for (index, image) in images.enumerated() {
+                let url = directory.appending(path: "\(index).jpg")
+                try files.linkItem(at: image.imageURL, to: url)
+                digests.append(SHA256.hash(data: try Data(contentsOf: url, options: .mappedIfSafe)))
+            }
+            frameTransfer = .init(directory: directory, segmentID: segmentID, frames: stored, digests: digests)
+        } catch {
+            try? files.removeItem(at: directory)
+        }
+    }
+
+    func takeFrames(
+        _ frames: [SegmentFrameRecord], segmentID: String, asset: MediaAssetRecord, destination: URL
+    ) -> [FrameSample]? {
+        guard let transfer = frameTransfer, transfer.segmentID == segmentID,
+              entry?.assetID == asset.id, entry?.fingerprint == asset.fingerprint else { return nil }
+        frameTransfer = nil
+        let files = FileManager.default
+        defer { try? files.removeItem(at: transfer.directory) }
+        guard transfer.frames.count == frames.count else { return nil }
+        for (index, frame) in frames.enumerated() {
+            let draft = transfer.frames[index]
+            guard frame.segmentID == segmentID, frame.ordinal == index,
+                  draft.timeMS == frame.timeMS, draft.relativePath == frame.relativePath,
+                  draft.perceptualHash == frame.perceptualHash,
+                  let data = try? Data(contentsOf: transfer.directory.appending(path: "\(index).jpg"), options: .mappedIfSafe),
+                  SHA256.hash(data: data) == transfer.digests[index] else { return nil }
+        }
+        do {
+            try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try files.moveItem(at: transfer.directory, to: destination)
+            return frames.enumerated().map { index, frame in
+                FrameSample(timeMS: frame.timeMS, imageURL: destination.appending(path: "\(index).jpg"),
+                            perceptualHash: frame.perceptualHash)
+            }
+        } catch { return nil }
+    }
+
+    func offerAudio(_ url: URL, for asset: MediaAssetRecord, endMS: Int64) {
+        guard let entry, entry.assetID == asset.id, entry.fingerprint == asset.fingerprint,
+              url.deletingLastPathComponent() == entry.url.deletingLastPathComponent(),
+              let bytes = try? Data(contentsOf: url), bytes.count > 44 else { return }
+        if let old = audioTransfer { try? FileManager.default.removeItem(at: old.url) }
+        audioTransfer = (url, endMS, SHA256.hash(data: bytes))
+    }
+
+    func takeAudio(for target: SegmentIndexTarget, destination: URL) -> Bool {
+        guard let audio = audioTransfer, entry?.assetID == target.asset.id,
+              entry?.fingerprint == target.asset.fingerprint, target.segment.startMS == 0,
+              target.segment.endMS == audio.endMS, target.asset.durationMS == audio.endMS else { return false }
+        audioTransfer = nil
+        defer { try? FileManager.default.removeItem(at: audio.url) }
+        do {
+            guard try SHA256.hash(data: Data(contentsOf: audio.url)) == audio.digest else { return false }
+            try FileManager.default.moveItem(at: audio.url, to: destination)
+            return true
+        } catch { return false }
+    }
+
     private func removeAllFiles() throws {
+        audioTransfer = nil
+        frameTransfer = nil
         guard FileManager.default.fileExists(atPath: root.path) else { return }
         try FileManager.default.removeItem(at: root)
     }
@@ -373,6 +536,7 @@ public actor LocalSourceCache {
     private func releaseLease() {
         activeLeaseCount = max(0, activeLeaseCount - 1)
         guard activeLeaseCount == 0 else { return }
+        if PipelineTiming.enabled, let entry { PipelineTiming.mark("source_idle", id: entry.assetID) }
         let waiters = leaseWaiters
         leaseWaiters.removeAll()
         for waiter in waiters { waiter.resume() }

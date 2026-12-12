@@ -51,7 +51,7 @@ public actor ContentSegmenter {
     private let sourceCache: LocalSourceCache
     private let featureConfiguration: TimelineFeatureExtractionConfiguration
     private let planner: SemanticSegmentPlanner
-    private let extractFeatures: FeatureExtractor
+    private let extractFeatures: FeatureExtractor?
     /// 每种媒体类型独立的算法身份：视频沿用特征参数摘要，图片是常量
     /// 单段算法。reconcile 与提交都按资产类型取对应版本。
     private let algorithmVersionByKind: [MediaKind: String]
@@ -62,12 +62,7 @@ public actor ContentSegmenter {
         sourceCache: LocalSourceCache,
         featureConfiguration: TimelineFeatureExtractionConfiguration = .init(),
         planner: SemanticSegmentPlanner = .init(),
-        extractFeatures: @escaping FeatureExtractor = { url, configuration in
-            try await TimelineFeatureExtractor.extract(
-                assetURL: url,
-                configuration: configuration
-            )
-        }
+        extractFeatures: FeatureExtractor? = nil
     ) {
         let effectiveConfiguration = TimelineFeatureExtractor.normalizedConfiguration(
             featureConfiguration
@@ -231,7 +226,20 @@ public actor ContentSegmenter {
             ) { [sourceCache, featureConfiguration, extractFeatures] in
                 try await sourceCache.withLocalURL(for: target.asset) { sourceURL in
                     try await PipelineTiming.measure("timeline", id: target.asset.id) {
-                        try await extractFeatures(sourceURL, featureConfiguration)
+                        if let extractFeatures { return try await extractFeatures(sourceURL, featureConfiguration) }
+                        let length = target.asset.durationMS
+                        guard PipelineOptions.audio != .off, (1...15_000).contains(length),
+                              target.asset.audioTrackCount > 0, target.candidateDurationMS == nil else {
+                            return try await TimelineFeatureExtractor.extract(
+                                assetURL: sourceURL, configuration: featureConfiguration
+                            )
+                        }
+                        let audio = sourceURL.deletingLastPathComponent().appending(path: UUID().uuidString + ".wav")
+                        let result = try await TimelineFeatureExtractor.extract(
+                            assetURL: sourceURL, configuration: featureConfiguration, wholeClip: (audio, length)
+                        )
+                        await sourceCache.offerAudio(audio, for: target.asset, endMS: length)
+                        return result
                     }
                 }
             }

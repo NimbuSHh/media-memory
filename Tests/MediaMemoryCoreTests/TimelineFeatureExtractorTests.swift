@@ -38,6 +38,61 @@ final class TimelineFeatureExtractorTests: XCTestCase {
         XCTAssertLessThanOrEqual(visual.timeMS - previousSampleTimeMS, 150)
     }
 
+    func testWholeClipOnlyAcceptsExactContinuousPCM() {
+        func accepts(_ start: Int64, _ count: Int, rate: Double = 16_000, pts: CMTime? = nil) -> Bool {
+            WholeClipAudioWriter.accepts(rate: rate, presentation: pts ?? CMTime(value: start, timescale: 16_000),
+                                         start: start, count: count, previous: 32, end: 64)
+        }
+        XCTAssertTrue(accepts(32, 32))
+        XCTAssertFalse(accepts(31, 32))
+        XCTAssertFalse(accepts(33, 31))
+        XCTAssertFalse(accepts(32, 33))
+        XCTAssertFalse(accepts(32, 0))
+        XCTAssertFalse(accepts(32, 32, rate: 48_000))
+        XCTAssertFalse(accepts(32, 32, pts: .invalid))
+        XCTAssertFalse(accepts(32, 32, pts: CMTime(value: 65, timescale: 32_000)))
+    }
+
+    func testSingleDecodeProducesSameWAVAndSilenceBoundaries() async throws {
+        let folder = try TimelineFixtureDirectory()
+        let source = folder.url.appending(path: "source.wav")
+        let transferred = folder.url.appending(path: "transfer.wav")
+        let reference = folder.url.appending(path: "reference.wav")
+        try writeWAV(to: source, durationSeconds: 4, silentRange: 1..<2)
+        let asset = AVURLAsset(url: source)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        let track = try XCTUnwrap(tracks.first)
+        // 探测原始系统读取器，不调用任一待比较的实现。读取器可用时严格比较两条路径。
+        let probe = try AVAssetReader(asset: asset)
+        // Reproduce the pre-optimization 16 kHz mono conversion requirement independently.
+        probe.add(AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16_000,
+            AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false
+        ]))
+        guard probe.startReading() else {
+            throw XCTSkip("系统无法启动原版所需的 16 kHz 音轨转换：\(String(describing: probe.error))")
+        }
+        probe.cancelReading()
+        let baseline = try await TimelineFeatureExtractor.extractSilenceCandidates(
+            asset: asset, track: track, configuration: .init(), audio: nil, durationMS: 4_000
+        )
+        _ = try await AudioSegmentExtractor.extractWAV(
+            assetURL: source, startMS: 0, endMS: 4_000, destinationURL: reference
+        )
+        let combined = try await TimelineFeatureExtractor.extractSilenceCandidates(
+            asset: asset, track: track, configuration: .init(), audio: transferred, durationMS: 4_000
+        )
+        XCTAssertFalse(baseline.isEmpty)
+        XCTAssertEqual(baseline, combined)
+        XCTAssertEqual(try Data(contentsOf: reference), try Data(contentsOf: transferred))
+        let clipped = folder.url.appending(path: "clipped.wav")
+        _ = try await TimelineFeatureExtractor.extractSilenceCandidates(
+            asset: asset, track: track, configuration: .init(), audio: clipped, durationMS: 3_999
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: clipped.path))
+    }
+
     func testExtractsSilenceEndFromDecodedAudioEnergy() async throws {
         let fixture = try TimelineFixtureDirectory()
         let videoOnly = fixture.url.appending(path: "video.mov")

@@ -6,6 +6,7 @@ public enum MediaDatabaseDerivationError: Error, LocalizedError, Sendable {
     case invalidVector
     case staleClaim
     case descriptionInputChanged
+    case evidenceInputChanged
 
     public var errorDescription: String? {
         switch self {
@@ -17,6 +18,8 @@ public enum MediaDatabaseDerivationError: Error, LocalizedError, Sendable {
             "数据库中的向量数据无效。"
         case .staleClaim:
             "任务认领已经失效；陈旧执行结果已丢弃。"
+        case .evidenceInputChanged:
+            "处理期间可复用的旧证据发生变化，请从当前版本重新处理。"
         case .descriptionInputChanged:
             "描述生成期间片段证据发生了变化；旧描述已丢弃。"
         }
@@ -102,6 +105,40 @@ extension MediaDatabase {
             return running.text(at: 0)
         }
 
+        return try nextPendingAssetID()
+    }
+
+    /// 预取不认领任务，也不跨库唤醒离线源。只在最后一个描述已经脱离原片后
+    /// 允许覆盖本地副本。实际认领时仍按当时的队列顺序选择。
+    func nextSourceForPrefetch(after target: SegmentIndexTarget) throws -> MediaAssetRecord? {
+        try connection.inReadTransaction {
+            let check = try connection.prepare(
+                """
+                SELECT j.id, j.attempt_count, j.segment_id, j.status, j.kind
+                FROM job j WHERE j.asset_id = ? AND j.status IN ('pending', 'running')
+                  AND j.kind IN ('segment_asset','index_segment','describe_segment')
+                  AND \(Self.processableJobSQL)
+                LIMIT 2
+                """
+            )
+            try check.bind(.text(target.asset.id), at: 1)
+            guard try check.step(),
+                  check.text(at: 0) == target.job.id,
+                  check.integer(at: 1) == Int64(target.job.attemptCount),
+                  check.text(at: 2) == target.segment.id,
+                  check.text(at: 3) == "running", check.text(at: 4) == "describe_segment",
+                  try !check.step(),
+                  let next = try nextPendingAssetID(), next != target.asset.id,
+                  let asset = try asset(id: next), asset.rootID == target.asset.rootID else { return nil }
+            let pending = try connection.prepare(
+                "SELECT 1 FROM job WHERE asset_id = ? AND kind = 'segment_asset' AND status = 'pending'"
+            )
+            try pending.bind(.text(next), at: 1)
+            return try pending.step() ? asset : nil
+        }
+    }
+
+    private func nextPendingAssetID() throws -> String? {
         let pending = try connection.prepare(
             """
             SELECT a.id
@@ -1378,11 +1415,139 @@ extension MediaDatabase {
         )
     }
 
+    private func replaceEvidence(
+        assetID: String, segmentID: String, fingerprint: String, output: SegmentIndexOutput, now: Date
+    ) throws {
+        let deleteFTS = try connection.prepare("DELETE FROM evidence_fts WHERE segment_id = ?")
+        try deleteFTS.bind(.text(segmentID), at: 1)
+        _ = try deleteFTS.step()
+        for table in ["transcript_segment", "ocr_observation", "segment_frame"] {
+            let delete = try connection.prepare("DELETE FROM \(table) WHERE segment_id = ?")
+            try delete.bind(.text(segmentID), at: 1)
+            _ = try delete.step()
+        }
+
+        let asrRunID = try insertRun(
+            assetID: assetID,
+            kind: "asr",
+            modelID: output.asrModelID,
+            fingerprint: fingerprint,
+            runtimeVersion: output.runtimeVersion,
+            now: now
+        )
+        let alignmentRunID = try insertRun(
+            assetID: assetID,
+            kind: "alignment",
+            modelID: output.alignerModelID,
+            fingerprint: fingerprint,
+            runtimeVersion: output.runtimeVersion,
+            now: now
+        )
+        let ocrRunID = try insertRun(
+            assetID: assetID,
+            kind: "ocr",
+            modelID: "Apple Vision",
+            fingerprint: fingerprint,
+            runtimeVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+            now: now
+        )
+        for (index, transcript) in output.transcripts.enumerated() {
+            // 数据库约束要求 end_ms > start_ms；跳过聚合产生的零时长句子。
+            guard transcript.endMS > transcript.startMS else { continue }
+            let evidenceID = "\(segmentID):transcript:\(index)"
+            let runID = transcript.timingSource == "forced_alignment_sentence"
+                ? alignmentRunID : asrRunID
+            let statement = try connection.prepare(
+                """
+                INSERT INTO transcript_segment (
+                    id, segment_id, derivation_run_id, text, language,
+                    start_ms, end_ms, timing_source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """
+            )
+            let values: [SQLiteValue] = [
+                .text(evidenceID), .text(segmentID), .text(runID), .text(transcript.text),
+                transcript.language.map(SQLiteValue.text) ?? .null,
+                .integer(transcript.startMS), .integer(transcript.endMS),
+                .text(transcript.timingSource)
+            ]
+            try bind(values, to: statement)
+            _ = try statement.step()
+            try insertFTS(
+                segmentID: segmentID,
+                type: "transcript",
+                evidenceID: evidenceID,
+                text: transcript.text
+            )
+        }
+
+        for (index, observation) in output.ocr.enumerated() {
+            let evidenceID = "\(segmentID):ocr:\(index)"
+            let statement = try connection.prepare(
+                """
+                INSERT INTO ocr_observation (
+                    id, segment_id, derivation_run_id, text, confidence,
+                    box_x, box_y, box_width, box_height, start_ms, end_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """
+            )
+            let values: [SQLiteValue] = [
+                .text(evidenceID), .text(segmentID), .text(ocrRunID), .text(observation.text),
+                .real(Double(observation.confidence)), .real(observation.boxX),
+                .real(observation.boxY), .real(observation.boxWidth),
+                .real(observation.boxHeight), .integer(observation.startMS),
+                .integer(observation.endMS)
+            ]
+            try bind(values, to: statement)
+            _ = try statement.step()
+            try insertFTS(
+                segmentID: segmentID,
+                type: "ocr",
+                evidenceID: evidenceID,
+                text: observation.text
+            )
+        }
+
+        for (index, frame) in output.frames.enumerated() {
+            let statement = try connection.prepare(
+                """
+                INSERT INTO segment_frame (
+                    id, segment_id, ordinal, time_ms, relative_path,
+                    perceptual_hash, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """
+            )
+            let values: [SQLiteValue] = [
+                .text("\(segmentID):frame:\(index)"), .text(segmentID),
+                .integer(Int64(index)), .integer(frame.timeMS), .text(frame.relativePath),
+                .integer(Int64(bitPattern: frame.perceptualHash)),
+                .real(now.timeIntervalSince1970)
+            ]
+            try bind(values, to: statement)
+            _ = try statement.step()
+        }
+    }
+
     public func commitIndexOutput(
         claim: JobClaimToken,
         segmentID: String,
         output: SegmentIndexOutput,
         inputVersion: String,
+        now: Date = Date()
+    ) throws {
+        try commitVerifiedIndexOutput(
+            claim: claim, segmentID: segmentID, output: output, inputVersion: inputVersion,
+            evidenceDigest: nil, reuse: nil, now: now
+        )
+    }
+
+    func commitVerifiedIndexOutput(
+        claim: JobClaimToken,
+        segmentID: String,
+        output: SegmentIndexOutput,
+        inputVersion: String,
+        evidenceDigest: String?,
+        reuse: EvidenceReuse?,
         now: Date = Date()
     ) throws {
         guard output.embedding.dimension > 0 else {
@@ -1410,125 +1575,41 @@ extension MediaDatabase {
                 throw MediaDatabaseDerivationError.sourceChanged
             }
 
-            let deleteFTS = try connection.prepare("DELETE FROM evidence_fts WHERE segment_id = ?")
-            try deleteFTS.bind(.text(segmentID), at: 1)
-            _ = try deleteFTS.step()
-            for table in ["transcript_segment", "ocr_observation", "segment_frame", "segment_embedding"] {
-                let delete = try connection.prepare("DELETE FROM \(table) WHERE segment_id = ?")
-                try delete.bind(.text(segmentID), at: 1)
-                _ = try delete.step()
-            }
-
             let assetID = try assetID(for: segmentID)
-            let asrRunID = try insertRun(
-                assetID: assetID,
-                kind: "asr",
-                modelID: output.asrModelID,
-                fingerprint: fingerprint,
-                runtimeVersion: output.runtimeVersion,
-                now: now
-            )
-            let alignmentRunID = try insertRun(
-                assetID: assetID,
-                kind: "alignment",
-                modelID: output.alignerModelID,
-                fingerprint: fingerprint,
-                runtimeVersion: output.runtimeVersion,
-                now: now
-            )
-            let ocrRunID = try insertRun(
-                assetID: assetID,
-                kind: "ocr",
-                modelID: "Apple Vision",
-                fingerprint: fingerprint,
-                runtimeVersion: ProcessInfo.processInfo.operatingSystemVersionString,
-                now: now
-            )
+            if let reuse {
+                let old = try connection.prepare(
+                    """
+                    SELECT 1 FROM segment_embedding e JOIN derivation_run r ON r.id = e.derivation_run_id
+                    WHERE e.segment_id = ? AND e.derivation_run_id = ? AND r.source_fingerprint = ?
+                      AND json_extract(r.parameters_json, '$.evidence_sha256') = ?
+                    """
+                )
+                try bind([.text(segmentID), .text(reuse.revision), .text(fingerprint), .text(reuse.digest)], to: old)
+                guard evidenceDigest == reuse.digest, try old.step(),
+                      output.transcripts == reuse.transcripts, output.ocr == reuse.ocr,
+                      output.frames == reuse.thumbnails else {
+                    throw MediaDatabaseDerivationError.evidenceInputChanged
+                }
+            } else {
+                try replaceEvidence(assetID: assetID, segmentID: segmentID, fingerprint: fingerprint,
+                                    output: output, now: now)
+            }
+            let parameters = try evidenceDigest.map {
+                String(decoding: try JSONEncoder().encode(["evidence_sha256": $0]), as: UTF8.self)
+            } ?? "{}"
             let embeddingRunID = try insertRun(
                 assetID: assetID,
                 kind: "embedding",
                 modelID: output.embeddingModelID,
                 fingerprint: fingerprint,
                 runtimeVersion: output.runtimeVersion,
+                parametersJSON: parameters,
                 now: now
             )
 
-            for (index, transcript) in output.transcripts.enumerated() {
-                // 数据库约束要求 end_ms > start_ms；跳过聚合产生的零时长句子。
-                guard transcript.endMS > transcript.startMS else { continue }
-                let evidenceID = "\(segmentID):transcript:\(index)"
-                let runID = transcript.timingSource == "forced_alignment_sentence"
-                    ? alignmentRunID : asrRunID
-                let statement = try connection.prepare(
-                    """
-                    INSERT INTO transcript_segment (
-                        id, segment_id, derivation_run_id, text, language,
-                        start_ms, end_ms, timing_source
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """
-                )
-                let values: [SQLiteValue] = [
-                    .text(evidenceID), .text(segmentID), .text(runID), .text(transcript.text),
-                    transcript.language.map(SQLiteValue.text) ?? .null,
-                    .integer(transcript.startMS), .integer(transcript.endMS),
-                    .text(transcript.timingSource)
-                ]
-                try bind(values, to: statement)
-                _ = try statement.step()
-                try insertFTS(
-                    segmentID: segmentID,
-                    type: "transcript",
-                    evidenceID: evidenceID,
-                    text: transcript.text
-                )
-            }
-
-            for (index, observation) in output.ocr.enumerated() {
-                let evidenceID = "\(segmentID):ocr:\(index)"
-                let statement = try connection.prepare(
-                    """
-                    INSERT INTO ocr_observation (
-                        id, segment_id, derivation_run_id, text, confidence,
-                        box_x, box_y, box_width, box_height, start_ms, end_ms
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """
-                )
-                let values: [SQLiteValue] = [
-                    .text(evidenceID), .text(segmentID), .text(ocrRunID), .text(observation.text),
-                    .real(Double(observation.confidence)), .real(observation.boxX),
-                    .real(observation.boxY), .real(observation.boxWidth),
-                    .real(observation.boxHeight), .integer(observation.startMS),
-                    .integer(observation.endMS)
-                ]
-                try bind(values, to: statement)
-                _ = try statement.step()
-                try insertFTS(
-                    segmentID: segmentID,
-                    type: "ocr",
-                    evidenceID: evidenceID,
-                    text: observation.text
-                )
-            }
-
-            for (index, frame) in output.frames.enumerated() {
-                let statement = try connection.prepare(
-                    """
-                    INSERT INTO segment_frame (
-                        id, segment_id, ordinal, time_ms, relative_path,
-                        perceptual_hash, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """
-                )
-                let values: [SQLiteValue] = [
-                    .text("\(segmentID):frame:\(index)"), .text(segmentID),
-                    .integer(Int64(index)), .integer(frame.timeMS), .text(frame.relativePath),
-                    .integer(Int64(bitPattern: frame.perceptualHash)),
-                    .real(now.timeIntervalSince1970)
-                ]
-                try bind(values, to: statement)
-                _ = try statement.step()
-            }
-
+            let delete = try connection.prepare("DELETE FROM segment_embedding WHERE segment_id = ?")
+            try delete.bind(.text(segmentID), at: 1)
+            _ = try delete.step()
             let embedding = try connection.prepare(
                 """
                 INSERT INTO segment_embedding (
@@ -1745,10 +1826,7 @@ extension MediaDatabase {
         return "\(statement.integer(at: 0)):\(String(format: "%.17g", statement.real(at: 1))):\(statement.integer(at: 2))"
     }
 
-    public func searchContext(segmentID: String) throws -> SegmentSearchContext? {
-        try segmentContext(
-            segmentID: segmentID,
-            eligibility: """
+    private static let searchEligibilitySQL = """
                 s.is_active = 1
                 OR (
                     s.is_active = 0
@@ -1778,7 +1856,29 @@ extension MediaDatabase {
                     )
                 )
             """
-        )
+
+    public func searchContext(segmentID: String) throws -> SegmentSearchContext? {
+        try segmentContext(segmentID: segmentID, eligibility: Self.searchEligibilitySQL)
+    }
+
+    /// 单次读事务绑定证据、代表帧和修订号。提交时仍用修订号阻止过期结果覆盖。
+    func descriptionInputs(
+        segmentID: String, expectedRevision: String?
+    ) throws -> (context: SegmentSearchContext, frames: [SegmentFrameRecord], revision: String) {
+        try connection.inReadTransaction {
+            guard let revision = try descriptionInputRevision(segmentID: segmentID) else {
+                throw DescriptionServiceError.missingSegment
+            }
+            if let expectedRevision, revision != expectedRevision {
+                throw MediaDatabaseDerivationError.descriptionInputChanged
+            }
+            guard let context = try descriptionContext(segmentID: segmentID) else {
+                throw DescriptionServiceError.missingSegment
+            }
+            let frames = try segmentFrames(segmentID: segmentID)
+            guard !frames.isEmpty else { throw DescriptionServiceError.missingFrames }
+            return (context, frames, revision)
+        }
     }
 
     /// The description lane may consume indexed segments of a staged
@@ -1788,11 +1888,9 @@ extension MediaDatabase {
         try segmentContext(segmentID: segmentID, eligibility: Self.processableSegmentSQL)
     }
 
-    private func segmentContext(
-        segmentID: String,
-        eligibility: String
-    ) throws -> SegmentSearchContext? {
-        let target = try connection.prepare(
+    private func contextQuery(count: Int, eligibility: String) throws -> SQLiteStatement {
+        let placeholders = Array(repeating: "?", count: count).joined(separator: ",")
+        return try connection.prepare(
             """
             SELECT a.id, a.root_id, a.relative_path, a.standardized_path,
                    a.file_size, a.modification_time, a.duration_ms,
@@ -1804,10 +1902,50 @@ extension MediaDatabase {
                    s.segmentation_version
             FROM segment s
             JOIN media_asset a ON a.id = s.asset_id
-            WHERE s.id = ? AND (\(eligibility))
+            WHERE s.id IN (\(placeholders)) AND (\(eligibility))
               AND a.status = 'ready' AND a.invalidated_at IS NULL AND a.is_excluded = 0
             """
         )
+    }
+
+    struct SearchCandidate: Sendable {
+        let asset: MediaAssetRecord
+        let segment: SegmentRecord
+    }
+
+    /// 排序与播放只需要命中的证据。字面与语义候选在同一读事务中批量补全，
+    /// 详情接口仍然返回片段的完整证据。
+    func searchCandidates(
+        query: String, limit: Int, semanticIDs: Set<String> = []
+    ) throws -> (matches: [LiteralSearchMatch], contexts: [String: SearchCandidate]) {
+        try connection.inReadTransaction {
+            let matches = try literalSearch(query: query, limit: limit)
+            let ids = Array(semanticIDs.union(matches.map(\.segmentID)))
+            var contexts = [String: SearchCandidate]()
+            contexts.reserveCapacity(ids.count)
+            for start in stride(from: 0, to: ids.count, by: 400) {
+                try Task.checkCancellation()
+                let batch = ids[start..<min(ids.count, start + 400)]
+                let target = try contextQuery(count: batch.count, eligibility: Self.searchEligibilitySQL)
+                for (offset, id) in batch.enumerated() {
+                    try target.bind(.text(id), at: Int32(offset + 1))
+                }
+                while try target.step() {
+                    if let asset = assetRecord(from: target, offset: 0),
+                       let segment = segmentRecord(from: target, offset: 18) {
+                        contexts[segment.id] = SearchCandidate(asset: asset, segment: segment)
+                    }
+                }
+            }
+            return (matches, contexts)
+        }
+    }
+
+    private func segmentContext(
+        segmentID: String,
+        eligibility: String
+    ) throws -> SegmentSearchContext? {
+        let target = try contextQuery(count: 1, eligibility: eligibility)
         try target.bind(.text(segmentID), at: 1)
         guard try target.step(),
               let asset = assetRecord(from: target, offset: 0),
@@ -1931,11 +2069,14 @@ extension MediaDatabase {
     ) throws -> CachedSegmentDescription? {
         let statement = try connection.prepare(
             """
-            SELECT description_json, input_version, created_at, d.prompt_version,
+            SELECT description_json, d.input_version, d.created_at, d.prompt_version,
                    coalesce(r.model_id, '')
             FROM segment_description d
             LEFT JOIN derivation_run r ON r.id = d.derivation_run_id
+            JOIN segment_embedding e ON e.segment_id = d.segment_id
             WHERE d.segment_id = ? AND d.input_version = ?
+              AND coalesce(json_extract(r.parameters_json, '$.input_revision'), e.derivation_run_id)
+                  = e.derivation_run_id
             """
         )
         try statement.bind(.text(segmentID), at: 1)
@@ -2063,6 +2204,27 @@ extension MediaDatabase {
 
     /// 描述车道的唯一提交入口：校验 claim 与证据 revision 后，
     /// 在同一事务内保存描述并完成任务。
+    func descriptionReuseCandidate(
+        segmentID: String, fingerprint: String, modelID: String, promptVersion: String
+    ) throws -> VerifiedDescription.Candidate? {
+        let query = try connection.prepare(
+            """
+            SELECT r.id, json_extract(r.parameters_json, '$.request_sha256'), d.description_json
+            FROM segment_description d JOIN derivation_run r ON r.id = d.derivation_run_id
+            WHERE d.segment_id = ? AND r.source_fingerprint = ? AND r.model_id = ?
+              AND d.prompt_version = ? AND r.status = 'succeeded' AND r.kind = 'description'
+              AND r.runtime_version = ?
+            """
+        )
+        try bind([.text(segmentID), .text(fingerprint), .text(modelID), .text(promptVersion),
+                  .text(SegmentIndexer.runtimeVersion)], to: query)
+        guard try query.step(), let run = query.text(at: 0), let digest = query.text(at: 1),
+              let json = query.text(at: 2),
+              let value = try? JSONDecoder().decode(SegmentDescription.self, from: Data(json.utf8))
+        else { return nil }
+        return .init(runID: run, digest: digest, value: value)
+    }
+
     public func commitDescription(
         claim: JobClaimToken,
         segmentID: String,
@@ -2075,6 +2237,27 @@ extension MediaDatabase {
         description: SegmentDescription,
         now: Date = Date()
     ) throws {
+        try commitVerifiedDescription(
+            claim: claim, segmentID: segmentID, sourceFingerprint: sourceFingerprint,
+            expectedInputRevision: expectedInputRevision, modelID: modelID,
+            runtimeVersion: runtimeVersion, promptVersion: promptVersion, inputVersion: inputVersion,
+            inference: .init(value: description, requestDigest: nil, reusedRunID: nil), now: now
+        )
+    }
+
+    func commitVerifiedDescription(
+        claim: JobClaimToken,
+        segmentID: String,
+        sourceFingerprint: String,
+        expectedInputRevision: String,
+        modelID: String,
+        runtimeVersion: String,
+        promptVersion: String,
+        inputVersion: String,
+        inference: VerifiedDescription,
+        now: Date = Date()
+    ) throws {
+        let description = inference.value
         let jsonData = try JSONEncoder().encode(description)
         let json = String(decoding: jsonData, as: UTF8.self)
         try connection.inTransaction {
@@ -2083,6 +2266,15 @@ extension MediaDatabase {
                 kind: .describeSegment,
                 expectedSegmentID: segmentID
             )
+            if let runID = inference.reusedRunID {
+                guard let candidate = try descriptionReuseCandidate(
+                    segmentID: segmentID, fingerprint: sourceFingerprint,
+                    modelID: modelID, promptVersion: promptVersion
+                ), candidate.runID == runID, candidate.digest == inference.requestDigest,
+                   candidate.value == description else {
+                    throw MediaDatabaseDerivationError.descriptionInputChanged
+                }
+            }
             try persistDescription(
                 segmentID: segmentID,
                 sourceFingerprint: sourceFingerprint,
@@ -2093,6 +2285,7 @@ extension MediaDatabase {
                 inputVersion: inputVersion,
                 description: description,
                 json: json,
+                requestDigest: inference.requestDigest, reusedRunID: inference.reusedRunID,
                 now: now
             )
             try finishJob(claim: claim, now: now)
@@ -2125,6 +2318,8 @@ extension MediaDatabase {
         inputVersion: String,
         description: SegmentDescription,
         json: String,
+        requestDigest: String? = nil,
+        reusedRunID: String? = nil,
         now: Date
     ) throws {
         let source = try connection.prepare(
@@ -2150,10 +2345,10 @@ extension MediaDatabase {
         guard currentInputRevision == expectedInputRevision else {
             throw MediaDatabaseDerivationError.descriptionInputChanged
         }
-        let parametersData = try JSONSerialization.data(withJSONObject: [
-            "prompt_version": promptVersion,
-            "input_revision": expectedInputRevision
-        ])
+        var parameters = ["prompt_version": promptVersion, "input_revision": expectedInputRevision]
+        parameters["request_sha256"] = requestDigest
+        parameters["reused_from"] = reusedRunID
+        let parametersData = try JSONSerialization.data(withJSONObject: parameters)
         let runID = try insertRun(
             assetID: assetID,
             kind: "description",
@@ -2174,12 +2369,12 @@ extension MediaDatabase {
                 description_json = excluded.description_json,
                 prompt_version = excluded.prompt_version,
                 input_version = excluded.input_version,
-                created_at = excluded.created_at
+                created_at = CASE WHEN ? IS NULL THEN excluded.created_at ELSE segment_description.created_at END
             """
         )
         let values: [SQLiteValue] = [
             .text(segmentID), .text(runID), .text(json), .text(promptVersion),
-            .text(inputVersion), .real(now.timeIntervalSince1970)
+            .text(inputVersion), .real(now.timeIntervalSince1970), reusedRunID.map(SQLiteValue.text) ?? .null
         ]
         try bind(values, to: statement)
         _ = try statement.step()

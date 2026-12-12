@@ -77,6 +77,7 @@ public actor DescriptionQueue {
                 succeeded += 1
                 await publish(target: target, stage: "described", onEvent: onEvent)
             } catch is CancellationError {
+                await sourceCache.cancelStaging()
                 try await returnToQueue(target.job.claimToken)
                 throw CancellationError()
             } catch let unavailable as SourceUnavailableError {

@@ -50,6 +50,17 @@ enum FileFingerprint {
         return digest(input)
     }
 
+    /// 两种摘要使用完全相同的首尾字节。在同一校验点只打开一次源文件，
+    /// 复制后的独立取样与本地全量回读仍分别执行。
+    static func fingerprints(
+        for url: URL, snapshot: MediaFileSnapshot
+    ) throws -> (light: String, content: String) {
+        let bytes = try sampledBytes(for: url, snapshot: snapshot)
+        let light = digest(metadata(snapshot: snapshot) + bytes)
+        let content = digest(Data("\(snapshot.fileSize)|".utf8) + bytes)
+        return (light, content)
+    }
+
     private static func sampledBytes(
         for url: URL,
         snapshot: MediaFileSnapshot

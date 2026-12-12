@@ -10,7 +10,7 @@ public actor ModelRuntime {
     private let worker: MLXWorker?
 
     private let lightGate = AsyncOperationGate()
-    private let heavyGate = AsyncOperationGate()
+    private let heavyGate = PipelineOptions.sharedModelGate ? CullingAutoAnalyzer.gate : AsyncOperationGate()
 
     public init(
         configuration: ModelConfiguration,
@@ -52,7 +52,9 @@ public actor ModelRuntime {
     }
 
     public func transcribe(audioURL: URL) async throws -> ModelTranscription {
-        try await lightGate.acquire(priority: .background)
+        try await PipelineTiming.measure("asr_gate", id: "model") {
+            try await lightGate.acquire(priority: .background)
+        }
         do {
             guard configuration.asr.transport == .openAITranscription,
                   let endpointURL = configuration.asr.endpointURL else {
@@ -73,7 +75,9 @@ public actor ModelRuntime {
     }
 
     public func align(audioURL: URL, text: String, language: String) async throws -> [AlignedToken] {
-        try await lightGate.acquire(priority: .background)
+        try await PipelineTiming.measure("alignment_gate", id: "model") {
+            try await lightGate.acquire(priority: .background)
+        }
         do {
             let value: [AlignedToken]
             switch configuration.aligner.transport {
@@ -140,7 +144,9 @@ public actor ModelRuntime {
         priority: AsyncOperationPriority,
         cancellationBehavior: MLXWorkerCancellationBehavior
     ) async throws -> EmbeddingVector {
-        try await lightGate.acquire(priority: priority)
+        try await PipelineTiming.measure("embedding_gate", id: "model") {
+            try await lightGate.acquire(priority: priority)
+        }
         do {
             let value: EmbeddingVector
             switch configuration.embedding.transport {
@@ -183,19 +189,30 @@ public actor ModelRuntime {
         images: [TimedImageInput],
         evidenceText: String
     ) async throws -> SegmentDescription {
-        try await heavyGate.acquire(priority: .background)
+        try await verifiedDescription(
+            kind: kind, images: images, evidenceText: evidenceText, candidate: nil, verify: false
+        ).value
+    }
+
+    func verifiedDescription(
+        kind: MediaKind, images: [TimedImageInput], evidenceText: String,
+        candidate: VerifiedDescription.Candidate?, verify: Bool
+    ) async throws -> VerifiedDescription {
+        try await PipelineTiming.measure("description_gate", id: "model") {
+            try await heavyGate.acquire(priority: .background)
+        }
         do {
             guard configuration.description.transport == .openAIChatCompletion,
                   let endpointURL = configuration.description.endpointURL else {
                 throw ModelConfigurationError.invalidEndpoint(.description)
             }
-            let value = try await client.describeSegment(
+            let value = try await client.verifiedDescription(
                 endpointURL: endpointURL,
                 apiKey: credentials.description,
                 kind: kind,
                 images: images,
                 evidenceText: evidenceText,
-                modelID: configuration.description.modelID
+                modelID: configuration.description.modelID, candidate: candidate, verify: verify
             )
             await heavyGate.release()
             return value
