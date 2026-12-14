@@ -183,12 +183,9 @@ public enum CullingComparisonProtocol {
         // Some local models wrap an otherwise valid JSON response in a single
         // Markdown fence. Remove only that envelope; all field/evidence checks
         // below remain mandatory, and surrounding prose is still rejected.
-        if let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           text.hasPrefix("```"), let newline = text.firstIndex(of: "\n"), text.hasSuffix("```") {
-            let opener = text[..<newline].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if opener == "```json" || opener == "```" {
-                body = Data(text[text.index(after: newline)..<text.index(text.endIndex, offsetBy: -3)].utf8)
-            }
+        if let text = String(data: data, encoding: .utf8) {
+            let unwrapped = CullingAutoAnalyzer.jsonBody(text)
+            if unwrapped.utf8.count != data.count { body = Data(unwrapped.utf8) }
         }
         guard let raw = try? JSONDecoder().decode(CullingComparisonResponse.self, from: body) else {
             throw CullingComparisonError.invalidResponse("JSON 缺失、截断或超过大小限制")

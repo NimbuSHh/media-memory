@@ -60,9 +60,13 @@ extension CullingViewModel {
         return selectedItems.filter { $0.asset.mediaKind == .image }
     }
     var activeComparisonRun: CullingComparisonRun? {
-        let ids = Set(focusedComparisonScope?.memberIDs ?? activeComparisonItems.map(\.id))
-        guard let stored = comparisonRuns.reversed().first(where: { Set($0.sourceFingerprints.keys) == ids && $0.status != .stale }) else { return nil }
-        return comparisonRun(stored)
+        storedComparison(for: focusedComparisonScope?.memberIDs ?? activeComparisonItems.map(\.id)).flatMap(comparisonRun)
+    }
+    func storedComparison(for memberIDs: [String]) -> CullingStoredComparisonRun? {
+        let ids = Set(memberIDs)
+        return comparisonRuns.reversed().first {
+            $0.status != .stale && $0.sourceFingerprints.count == ids.count && ids.isSubset(of: $0.sourceFingerprints.keys)
+        }
     }
     var comparisonWindows: [CullingGroupingScope] {
         let items = activeComparisonItems
@@ -78,17 +82,17 @@ extension CullingViewModel {
         }
         return (try? CullingGrouping.manualScope(batchID: batch?.id ?? "", items: items)).map { [$0] } ?? []
     }
-    var comparisonWindowIndex: Int {
-        let windows = comparisonWindows
+    var comparisonWindowIndex: Int { comparisonWindowIndex(in: comparisonWindows) }
+    func comparisonWindowIndex(in windows: [CullingGroupingScope]) -> Int {
         guard windows.count > 1, let id = current?.id else { return 0 }
         return windows.lastIndex(where: { $0.memberIDs.contains(id) }) ?? 0
     }
     var focusedComparisonScope: CullingGroupingScope? {
-        let windows = comparisonWindows, index = comparisonWindowIndex
+        let windows = comparisonWindows, index = comparisonWindowIndex(in: windows)
         return windows.indices.contains(index) ? windows[index] : nil
     }
     func moveComparisonWindow(_ offset: Int) {
-        let windows = comparisonWindows, index = comparisonWindowIndex + offset
+        let windows = comparisonWindows, index = comparisonWindowIndex(in: windows) + offset
         guard windows.indices.contains(index), let first = windows[index].memberIDs.first else { return }
         let second = windows[index].memberIDs[1]
         navigate {
@@ -99,8 +103,9 @@ extension CullingViewModel {
         }
     }
     var groupsForMerge: [CullingPhotoGroup] {
-        let selected = Set(selectedItems.map(\.id))
-        guard !selected.isEmpty, selectedItems.allSatisfy({ $0.asset.mediaKind == .image }) else { return [] }
+        let items = selectedItems
+        let selected = Set(items.map(\.id))
+        guard !selected.isEmpty, items.allSatisfy({ $0.asset.mediaKind == .image }) else { return [] }
         let groups = groupingSnapshot?.groups.filter { !selected.isDisjoint(with: $0.memberIDs) } ?? []
         guard groups.allSatisfy({ $0.memberIDs.allSatisfy { itemIndex[$0]?.asset.mediaKind == .image } }) else { return [] }
         return groups
@@ -127,7 +132,7 @@ extension CullingViewModel {
         }
         for stored in comparisonRuns where [.partial, .failed].contains(stored.status) {
             guard selectionState?.control.deferredScopeRevisions[stored.scopeID] != stored.inputRevision,
-                  let run = try? JSONDecoder().decode(CullingComparisonRun.self, from: stored.payload) else { continue }
+                  let run = comparisonRun(stored) else { continue }
             for id in run.unresolvedIDs + run.unavailableIDs {
                 if selectionState?.records[id]?.override == nil || selectionState?.records[id]?.override == .inherit { ids.insert(id) }
             }
@@ -144,22 +149,65 @@ extension CullingViewModel {
     }
     func reloadSelection() async throws {
         guard let store, let id = batch?.id else { return }
-        let state = try await store.loadSelectionState(batchID: id)
-        let snapshot = try await store.loadGroupingSnapshot(batchID: id)
-        let runs = try await store.loadComparisonRuns(batchID: id)
+        let projection = try await store.loadSelectionSnapshot(batchID: id)
         guard batch?.id == id else { return }
-        selectionState = state; groupingSnapshot = snapshot; comparisonRuns = runs
-        capturePositions = Dictionary(uniqueKeysWithValues: (snapshot?.orderedAssetIDs ?? batch?.items.map(\.id) ?? []).enumerated().map { ($0.element, $0.offset) })
+        applySelectionSnapshot(projection)
+    }
+    func applySelectionSnapshot(_ projection: CullingSelectionSnapshot) {
+        if selectionState != projection.selection { selectionState = projection.selection }
+        if groupingSnapshot != projection.grouping { groupingSnapshot = projection.grouping }
+        if comparisonRuns != projection.runs { comparisonRuns = projection.runs }
+        capturePositions = Dictionary(uniqueKeysWithValues: (projection.grouping?.orderedAssetIDs ?? projection.batch.items.map(\.id)).enumerated().map { ($0.element, $0.offset) })
         updateGroups()
     }
-    func startGrouping(retryFailed: Bool = false) {
+    private func currentComparisonService() async throws -> CullingComparisonService {
+        if let comparisonService, comparisonServiceEndpoint == app?.configuration?.description { return comparisonService }
+        let credentials = try await Task.detached(priority: .utility) {
+            try ModelCredentialStore.loadStoredModelCredentials(for: [.description])
+        }.value
+        comparisonServiceEndpoint = app?.configuration?.description
+        let service = CullingComparisonService(endpoint: comparisonServiceEndpoint, apiKey: credentials.description)
+        comparisonService = service
+        return service
+    }
+
+    private func verifyUnchangedGroups(_ prior: [CullingStoredComparisonRun], snapshot: CullingGroupingSnapshot,
+                                       batch: CullingBatch, revision: Int64) async throws -> [CullingComparisonService.VerifiedGroup] {
+        guard !prior.isEmpty, revision > 0, selectionState?.control.automaticSuggestionsEnabled == true else { return [] }
+        let scopes = Dictionary(grouping: CullingGrouping.comparisonScopes(in: snapshot), by: \.id)
+        let endpoint = app?.configuration?.description
+        var verified: [CullingComparisonService.VerifiedGroup] = []
+        for old in prior where old.batchID == batch.id && old.constraintRevision == revision - 1
+            && old.usesBatchBudget && !old.foreground && (old.status == .completed || (old.status == .partial && old.reason != "budgetExhausted")) {
+            try Task.checkCancellation()
+            guard let matches = scopes[old.scopeID], matches.count == 1, let scope = matches.first,
+                  scope.kind == .group, old.inputRevision == scope.revision,
+                  old.sourceFingerprints == scope.sourceFingerprints else { continue }
+            do {
+                let service = try await currentComparisonService()
+                var inputs: [CullingComparisonInput] = []
+                for id in scope.memberIDs {
+                    guard let item = itemIndex[id] else { break }
+                    let (asset, url) = try await authorized(item)
+                    inputs.append(.init(asset: asset, url: url))
+                }
+                if let result = try await service.verifyUnchangedGroup(old, scope: scope, purpose: batch.purpose, inputs: inputs) {
+                    verified.append(result)
+                }
+            } catch is CancellationError { throw CancellationError() }
+            catch { continue } // Missing authorization or configuration follows normal scheduling.
+        }
+        return endpoint == app?.configuration?.description ? verified : []
+    }
+
+    func startGrouping(retryFailed: Bool = false, preserving priorRuns: [CullingStoredComparisonRun] = []) {
         if retryFailed { groupingRetryFailedRequested = true }
         guard groupingTask == nil, importTask == nil, app?.isCullingPresented == true, let batch, let store else { return }
         let batchID = batch.id, items = batch.items
         let retryFailed = groupingRetryFailedRequested; groupingRetryFailedRequested = false
         let token = UUID(); groupingGeneration = token
         groupingProgress = "正在按场景整理照片…"
-        groupingTask = Task { [weak self] in
+        groupingTask = cullingTask("culling_grouping") { [weak self] in
             guard let self else { return }
             var needsAnotherPass = false
             defer {
@@ -200,7 +248,10 @@ extension CullingViewModel {
                     }
                     try Task.checkCancellation()
                     guard self.batch?.id == batchID, self.groupingGeneration == token else { return }
-                    try await store.saveGroupingFeatures([feature], expectedEpochs: [item.id: epoch]); features[item.id] = feature
+                    try await PipelineTiming.measure("culling_feature_commit", id: PipelineTiming.cullingID) {
+                        try await store.saveGroupingFeatures([feature], expectedEpochs: [item.id: epoch])
+                    }
+                    features[item.id] = feature
                 }
                 guard let current = try await store.loadBatch(id: batchID) else { return }
                 let fixed = try await store.loadFixedPartitions(batchID: batchID)
@@ -210,8 +261,12 @@ extension CullingViewModel {
                     CullingGrouping.build(batchID: batchID, items: current.items, features: allFeatures,
                         fixedPartitions: fixed.partitions, previous: prior)
                 }.value
+                let verified = try await self.verifyUnchangedGroups(priorRuns, snapshot: snapshot, batch: current, revision: fixed.revision)
                 try Task.checkCancellation()
-                try await store.saveGroupingSnapshot(batchID: batchID, snapshot: snapshot, expectedConstraintRevision: fixed.revision)
+                guard self.batch?.id == batchID, self.groupingGeneration == token else { return }
+                try await PipelineTiming.measure("culling_group_commit", id: PipelineTiming.cullingID) {
+                    try await store.saveGroupingSnapshot(batchID: batchID, snapshot: snapshot, expectedConstraintRevision: fixed.revision, verifiedGroups: verified)
+                }
                 if self.batch?.id == batchID { try await self.reloadSelection() }
                 if current.items.contains(where: { $0.asset.mediaKind == .image && features[$0.id] == nil }) {
                     needsAnotherPass = true
@@ -299,7 +354,7 @@ extension CullingViewModel {
                 } else if let grouping {
                     let inverse = try await store.undoGrouping(grouping)
                     if redo { groupingUndo = inverse; groupingRedo = nil } else { groupingRedo = inverse; groupingUndo = nil }
-                    restartGrouping()
+                    restartGrouping(preserving: comparisonRuns)
                 }
                 if !redo, let id = preferenceUndoEventID { preferenceState = try await preferenceStore?.retract(eventID: id) ?? preferenceState; preferenceUndoEventID = nil }
                 canUndo = selectionUndo != nil || groupingUndo != nil; canRedo = selectionRedo != nil || groupingRedo != nil
@@ -338,18 +393,19 @@ extension CullingViewModel {
                 let fixed = try await store.loadFixedPartitions(batchID: batch.id)
                 guard fixed.revision == expectedRevision else { throw CullingSelectionError.staleConstraints }
                 let partitions = try operation(fixed, batch.items)
+                let priorRuns = comparisonRuns
                 groupingUndo = try await store.saveFixedPartitions(batchID: batch.id, partitions: partitions, expectedRevision: fixed.revision,
                     expectedGroupSignatures: expectedGroupSignatures)
                 groupingRedo = nil; selectionUndo = nil; selectionRedo = nil; undoEntry = nil; redoEntry = nil; canUndo = true; canRedo = false
                 view.similarityAnchorID = nil; view.filter = "initial"; mode = "grid"; view.presentationMode = "grid"
                 persistView()
-                try await reloadSelection(); restartGrouping()
+                try await reloadSelection(); restartGrouping(preserving: priorRuns)
             } catch { self.error = error.localizedDescription }
         }
     }
-    func restartGrouping() {
+    func restartGrouping(preserving priorRuns: [CullingStoredComparisonRun]) {
         groupingGeneration = UUID(); groupingTask?.cancel(); groupingTask = nil; groupingProgress = nil
-        startGrouping()
+        startGrouping(preserving: priorRuns)
     }
     func startManualComparison() {
         let items = selectedItems
@@ -382,17 +438,21 @@ extension CullingViewModel {
                 guard batch?.id == batchID else { return }
                 if !resumed { notice = "已有分析结果已保留；有分歧的照片可直接查看并选择。"; return }
                 startComparisonDriver()
-            } catch { self.error = error.localizedDescription }
+            } catch is CancellationError { }
+            catch {
+                if batch?.id == batchID { self.error = error.localizedDescription; try? await reloadSelection() }
+            }
         }
     }
 
     @discardableResult
     func prepareComparisonAnalysis(_ scopes: [CullingGroupingScope], manual: Bool = false) async throws -> Bool {
         guard let store, let batchID = batch?.id else { return false }
+        let token = comparisonGeneration
         try await reloadSelection()
         var scheduled = false
         for scope in scopes {
-            guard batch?.id == batchID else { return scheduled }
+            guard batch?.id == batchID, comparisonGeneration == token, !Task.isCancelled else { return false }
             if let stored = comparisonRuns.reversed().first(where: {
                 $0.status != .stale && $0.scopeID == scope.id && $0.inputRevision == scope.revision
                     && $0.sourceFingerprints == scope.sourceFingerprints
@@ -401,38 +461,61 @@ extension CullingViewModel {
                 guard run.canContinueAnalysis else { continue }
                 let extra = CullingComparisonRun.requestBudget(memberCount: run.memberIDs.count)
                 run.resume(additionalBudget: extra, generation: stored.generation + 1)
-                _ = try await store.resumeComparisonRun(runID: stored.id, payload: JSONEncoder().encode(run), additionalRequests: extra)
+                let resumed = try await store.resumeComparisonRun(runID: stored.id, payload: JSONEncoder().encode(run), additionalRequests: extra)
+                try await publishRegisteredRuns([resumed], batchID: batchID, token: token, store: store)
             } else {
-                try await enqueueComparison(scope: scope, manual: manual, explicit: true)
+                try await enqueueComparison(scope: scope, manual: manual, explicit: true, refresh: false)
             }
             scheduled = true
         }
         try await reloadSelection()
         return scheduled
     }
-    func enqueueComparison(scope: CullingGroupingScope, manual: Bool, explicit: Bool) async throws {
+    func enqueueComparison(scope: CullingGroupingScope, manual: Bool, explicit: Bool, refresh: Bool = true) async throws {
         guard let store, let batch, let state = selectionState else { return }
+        let token = comparisonGeneration
         let run = try CullingComparisonRun(scopeID: scope.id, scopeRevision: scope.revision, memberIDs: scope.memberIDs,
             sourceFingerprints: scope.sourceFingerprints, constraintRevision: state.control.constraintRevision,
             verifyAlternatives: state.control.automaticAlternativesEnabled)
-        _ = try await store.startComparisonRun(batchID: batch.id, runID: run.id, scopeID: scope.id,
+        let stored = try await store.startComparisonRun(batchID: batch.id, runID: run.id, scopeID: scope.id,
             sourceFingerprints: run.sourceFingerprints, inputRevision: scope.revision, payload: JSONEncoder().encode(run),
             requestLimit: run.budget, foreground: manual, explicitBudget: explicit, expectedConstraintRevision: state.control.constraintRevision)
-        try await reloadSelection()
+        try await publishRegisteredRuns([stored], batchID: batch.id, token: token, store: store)
+        if refresh { try await reloadSelection() }
     }
     func enqueueAutomaticComparisons() async throws {
         guard !comparisonPaused, !view.automaticAnalysisPaused, importTask == nil, groupingTask == nil, let snapshot = groupingSnapshot,
               selectionState?.control.automaticSuggestionsEnabled == true else { return }
-        let scopes = CullingGrouping.comparisonScopes(in: snapshot)
+        guard let store, let batchID = batch?.id, let control = selectionState?.control else { return }
+        let token = comparisonGeneration
         let analysisIDs = Set(analysisScopeItems.map(\.id))
-        for scope in scopes {
-            // Relative choices do not depend on a prior absolute star rating.
+        let live = Dictionary(grouping: comparisonRuns.filter { $0.status != .stale }, by: \.scopeID)
+        let scopes = CullingGrouping.comparisonScopes(in: snapshot).filter { scope in
             // Low-rated and not-yet-rated groups also deserve a visible answer.
-            guard selectionState?.control.deferredScopeRevisions[scope.id] != scope.revision else { continue }
-            guard !analysisIDs.isDisjoint(with: scope.memberIDs) else { continue }
-            if comparisonRuns.contains(where: { $0.scopeID == scope.id && $0.inputRevision == scope.revision && $0.status != .stale }) { continue }
-            try await enqueueComparison(scope: scope, manual: false, explicit: false)
+            control.deferredScopeRevisions[scope.id] != scope.revision
+                && !analysisIDs.isDisjoint(with: scope.memberIDs)
+                && live[scope.id]?.contains(where: { $0.inputRevision == scope.revision }) != true
         }
+        guard !scopes.isEmpty else { return }
+        let added = try await store.enqueueAutomaticComparisons(batchID: batchID, scopes: scopes,
+            expectedConstraintRevision: control.constraintRevision)
+        try await publishRegisteredRuns(added, batchID: batchID, token: token, store: store)
+        if added.contains(where: { live[$0.scopeID] != nil }) || added.count != scopes.count { try await reloadSelection() }
+    }
+    private func publishRegisteredRuns(_ added: [CullingStoredComparisonRun], batchID: String,
+                                       token: UUID, store: CullingStore) async throws {
+        guard token == comparisonGeneration, batch?.id == batchID, !Task.isCancelled else {
+            // A pause may have raced the commit before these IDs reached the UI.
+            for run in added where run.status == .queued { _ = try? await store.pauseComparisonRun(runID: run.id) }
+            throw CancellationError()
+        }
+        guard !added.isEmpty else { return }
+        if added.count == 1, let run = added.first, let index = comparisonRuns.firstIndex(where: { $0.id == run.id }) {
+            comparisonRuns[index] = run // Resuming a journal must not change its priority.
+            return
+        }
+        let replaced = Set(added.map(\.scopeID))
+        comparisonRuns = comparisonRuns.filter { !replaced.contains($0.scopeID) } + added
     }
     func startComparisonDriver() {
         guard comparisonTask == nil, analysisTask == nil, !comparisonPaused,
@@ -440,7 +523,7 @@ extension CullingViewModel {
               batch != nil, app?.isCullingPresented == true,
               !view.automaticAnalysisPaused || comparisonRuns.contains(where: { !$0.usesBatchBudget && [.queued, .running].contains($0.status) }) else { return }
         let token = comparisonGeneration
-        comparisonTask = Task { [weak self] in
+        comparisonTask = cullingTask("culling_comparisons") { [weak self] in
             guard let self else { return }
             defer {
                 if self.comparisonGeneration == token {
@@ -464,12 +547,19 @@ extension CullingViewModel {
         defer { comparisonInFlight = false; comparisonProgress = nil }
         let token = comparisonGeneration, batchID = batch.id
         do {
-            try await enqueueAutomaticComparisons()
-            comparisonRuns = try await store.activateWaitingComparisonRuns(batchID: batchID)
+            try await PipelineTiming.measure("culling_enqueue", id: PipelineTiming.cullingID) {
+                try await enqueueAutomaticComparisons()
+            }
+            let refreshed = try await PipelineTiming.measure("culling_reservations", id: PipelineTiming.cullingID) {
+                try await store.activateWaitingComparisonRuns(batchID: batchID, includingStale: false)
+            }
+            guard token == comparisonGeneration, self.batch?.id == batchID, !Task.isCancelled else { return false }
+            if comparisonRuns != refreshed { comparisonRuns = refreshed }
             let analysisIDs = Set(analysisScopeItems.map(\.id))
             let runnable = comparisonRuns.filter { [.queued, .running].contains($0.status)
                 && $0.reason != "waitingBudgetReservation"
                 && (!$0.usesBatchBudget || (!view.automaticAnalysisPaused && !analysisIDs.isDisjoint(with: $0.sourceFingerprints.keys))) }
+            guard !runnable.isEmpty else { return false }
             let activeIDs = Set(focusedComparisonScope?.memberIDs ?? activeComparisonItems.map(\.id))
             guard let stored = runnable.first(where: { $0.foreground || Set($0.sourceFingerprints.keys) == activeIDs }) ?? runnable.first else { return false }
             if !stored.foreground && (importTask != nil || groupingTask != nil) { return false }
@@ -478,11 +568,7 @@ extension CullingViewModel {
             run.budget = stored.requestLimit; run.usedRequests = stored.usedRequests; run.timeBudget = stored.timeLimitSeconds
             if !run.isRunnable { run.resume(generation: stored.generation) }
             comparisonProgress = "AI 正在分析这组 \(run.memberIDs.count) 张照片，已有结果可随时查看"
-            if comparisonService == nil || comparisonServiceEndpoint != app?.configuration?.description {
-                let credentials = try await Task.detached(priority: .utility) { try ModelCredentialStore.loadStoredModelCredentials(for: [.description]) }.value
-                comparisonServiceEndpoint = app?.configuration?.description
-                comparisonService = CullingComparisonService(endpoint: comparisonServiceEndpoint, apiKey: credentials.description)
-            }
+            let service = try await currentComparisonService()
             var inputs: [CullingComparisonInput] = []
             var scoreIDs = Set<String>()
             var technicalReviews: [String: CullingSuggestion] = [:]
@@ -502,7 +588,7 @@ extension CullingViewModel {
             }
             guard token == comparisonGeneration, self.batch?.id == batchID, !Task.isCancelled else { return false }
             let generation = stored.generation
-            let advanced = try await comparisonService!.advance(run: run, inputs: inputs, purpose: batch.purpose,
+            let advanced = try await service.advance(run: run, inputs: inputs, purpose: batch.purpose,
                 foreground: stored.foreground || Set(stored.sourceFingerprints.keys) == activeIDs,
                 scoringIDs: scoreIDs, technicalReviews: technicalReviews) { dispatched in
                     guard await MainActor.run(body: { self.comparisonGeneration == token && self.batch?.id == batchID && !self.comparisonPaused }) else { throw CancellationError() }
@@ -511,24 +597,25 @@ extension CullingViewModel {
                         requestID: request.id, payload: JSONEncoder().encode(dispatched))
                 }
             guard token == comparisonGeneration, self.batch?.id == batchID, !Task.isCancelled else { return false }
-            let latest = try await store.loadComparisonRuns(batchID: batchID).first { $0.id == stored.id }
+            let latest = try await store.comparisonRun(stored.id)
             let status = CullingStoredComparisonStatus(rawValue: advanced.status.rawValue) ?? .failed
             let updates = (advanced.latestAnalysisResults ?? []).compactMap { result -> CullingComparisonSuggestionCommit? in
                 guard let suggestion = result.suggestion, let context = writeContexts[result.assetID] else { return nil }
                 return .init(assetID: result.assetID, suggestion: suggestion, writeContext: context)
             }
-            _ = try await store.saveComparisonProgress(runID: stored.id, generation: generation,
-                payload: JSONEncoder().encode(advanced), lastRequestID: latest?.pendingRequestID,
-                status: status, reason: advanced.reason, edges: advanced.replacementEdges,
-                preferredIDs: advanced.primaryCandidates, activeSeconds: advanced.activeSeconds, suggestions: updates)
+            try await PipelineTiming.measure("culling_comparison_commit", id: PipelineTiming.cullingID) {
+                _ = try await store.saveComparisonProgress(runID: stored.id, generation: generation,
+                    payload: JSONEncoder().encode(advanced), lastRequestID: latest?.pendingRequestID,
+                    status: status, reason: advanced.reason, edges: advanced.replacementEdges,
+                    preferredIDs: advanced.primaryCandidates, activeSeconds: advanced.activeSeconds, suggestions: updates)
+            }
             guard token == comparisonGeneration, self.batch?.id == batchID, !Task.isCancelled else { return false }
             try await refresh()
             for update in updates {
                 guard let revision = update.suggestion.revision,
                       itemIndex[update.assetID]?.suggestion?.revision == revision else { continue }
-                view.automaticReanalysisIDs.removeAll { $0 == update.assetID }
-                view.automaticDetailIDs.removeAll { $0 == update.assetID }
-                analysisFailures.removeValue(forKey: update.assetID)
+                clearAnalysisRequests(for: update.assetID)
+                if analysisFailures[update.assetID] != nil { analysisFailures.removeValue(forKey: update.assetID) }
             }
             persistView()
             if advanced.status == .paused {
@@ -559,8 +646,8 @@ extension CullingViewModel {
     func resumePausedAnalysisComparisons() async throws {
         guard let store, let batchID = batch?.id else { return }
         let ids = Set(analysisScopeItems.map(\.id))
-        let runs = try await store.loadComparisonRuns(batchID: batchID)
-        for stored in runs where stored.status == .paused && !ids.isDisjoint(with: stored.sourceFingerprints.keys) {
+        let runs = try await store.pausedComparisonRuns(batchID: batchID)
+        for stored in runs where !ids.isDisjoint(with: stored.sourceFingerprints.keys) {
             guard stored.usedRequests < stored.requestLimit, stored.activeSeconds < stored.timeLimitSeconds,
                   !stored.usesBatchBudget || selectionState?.control.automaticSuggestionsEnabled == true else { continue }
             var run = try JSONDecoder().decode(CullingComparisonRun.self, from: stored.payload)
@@ -665,7 +752,7 @@ extension CullingViewModel {
             let ids = Set(snapshot.items.map(\.id)); prepareExportItems(batch?.items.filter { ids.contains($0.id) } ?? [], mode: "explicitRange")
         } else { prepareExport(mode: snapshot.metadata.mode) }
     }
-    func exportFrozenSnapshot(_ snapshot: CullingExportSnapshot) {
+    func exportFrozenSnapshot(_ snapshot: CullingExportSnapshot, addToLibrary: Bool = false) {
         guard !isBusy, let store, snapshot.metadata.batchID == batch?.id else { return }
         isBusy = true
         Task {
@@ -691,9 +778,18 @@ extension CullingViewModel {
                             let (_, url) = try await authorized(item)
                             sources.append(.init(item: item, url: url, selectionContext: snapshot.contexts[item.id]))
                         }
-                        let result = try await CullingExporter().export(sources: sources, to: destination,
+                        let exporter = addToLibrary ? app?.libraryExporter() ?? CullingExporter() : CullingExporter()
+                        let result = try await exporter.export(sources: sources, to: destination,
                             batchName: snapshot.batchName, snapshot: snapshot.metadata)
                         lastExportURL = result; notice = "已导出 \(snapshot.items.count) 个完整原文件及冻结选用清单。"
+                        if addToLibrary {
+                            let originals = result.appending(path: "originals", directoryHint: .isDirectory)
+                            if app?.importCullingExport(originals) == true {
+                                notice = "导出成功，已提交本批原片的入库请求。"
+                            } else {
+                                notice = "导出成功，媒体库暂不可用。稍后可将导出目录中的 originals 文件夹加入媒体库。"
+                            }
+                        }
                         NSWorkspace.shared.activateFileViewerSelecting([result])
                     } catch is CancellationError { notice = "导出已取消，已保存的选片结果不受影响。" }
                     catch { self.error = error.localizedDescription }

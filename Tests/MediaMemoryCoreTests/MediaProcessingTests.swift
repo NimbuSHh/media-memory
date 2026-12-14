@@ -25,6 +25,17 @@ final class MediaProcessingTests: XCTestCase {
             endMS: 6_000,
             destinationDirectory: framesDirectory
         )
+        let times = frames.map(\.timeMS)
+        let original = try await FrameExtractor.extractAtTimes(
+            assetURL: video, timesMS: times, destinationDirectory: temporary.url.appending(path: "reference")
+        )
+        let timed = try await FrameExtractor.descriptionImages(
+            assetURL: video, timesMS: times, destinationDirectory: temporary.url.appending(path: "timed")
+        )
+        XCTAssertEqual(original.map(\.timeMS), timed.map(\.timeMS))
+        for (old, new) in zip(original, timed) {
+            XCTAssertTrue(FileManager.default.contentsEqual(atPath: old.imageURL.path, andPath: new.url.path))
+        }
         let after = try FileFingerprint.snapshot(for: video)
 
         XCTAssertEqual(after, before)
@@ -33,6 +44,178 @@ final class MediaProcessingTests: XCTestCase {
         XCTAssertTrue(frames.allSatisfy { (0..<6_000).contains($0.timeMS) })
         XCTAssertLessThanOrEqual(FrameExtractor.representatives(from: frames).count, 8)
         _ = try VisionTextRecognizer.recognize(frames: frames)
+    }
+
+    private struct DecodedEvidence: Equatable, Sendable {
+        var timeline: TimelineFeatureExtractionResult
+        var audio = [Data]()
+        var frameTimes = [Int64]()
+        var frames = [Data]()
+        var descriptionTimes = [Int64]()
+        var descriptionFrames = [Data]()
+    }
+
+    private static func decodeEvidence(
+        _ input: MediaInput, in root: URL, segments: [Range<Int64>], checkAudio: Bool
+    ) async throws -> DecodedEvidence {
+        let timeline = try await TimelineFeatureExtractor.extract(input: input, configuration: .init())
+        var result = DecodedEvidence(timeline: timeline)
+        for span in segments {
+            let directory = root.appending(path: String(span.lowerBound))
+            if checkAudio {
+                let wav = try await AudioSegmentExtractor.extractWAV(input: input, startMS: span.lowerBound,
+                    endMS: span.upperBound, destinationURL: directory.appending(path: "audio.wav"))
+                result.audio.append(try Data(contentsOf: wav))
+            }
+            let frames = try await FrameExtractor.extract(input: input, startMS: span.lowerBound,
+                endMS: span.upperBound, destinationDirectory: directory.appending(path: "frames"))
+            result.frameTimes += frames.map(\.timeMS)
+            result.frames += try frames.map { try Data(contentsOf: $0.imageURL) }
+            let times = FrameExtractor.representatives(from: frames).map(\.timeMS)
+            let images = try await FrameExtractor.descriptionImages(input: input, timesMS: times,
+                destinationDirectory: directory.appending(path: "description"))
+            result.descriptionTimes += images.map(\.timeMS)
+            result.descriptionFrames += try images.map { try Data(contentsOf: $0.url) }
+        }
+        return result
+    }
+
+    func testRangeInputMatchesFileForTimelineAudioAndBothJPEGPasses() async throws {
+        let sample = ProcessInfo.processInfo.environment["MEDIA_MEMORY_RANGE_FIXTURE"]
+        let video = try sample.map { URL(fileURLWithPath: $0) } ?? testVideoURL()
+        let temporary = try ProcessingTemporaryDirectory()
+        let root = temporary.url
+        let asset = try assetRecord(id: "movie", source: video)
+        // The opt-in camera sample has two known cuts and PCM. The repository
+        // DJI sample has AAC, which must fall back before decoding.
+        let segments: [Range<Int64>] = sample == nil ? [0..<6000] : [0..<7200, 7200..<17017]
+        let card = root.appending(path: "card.mp4")
+        func run(ranged: Bool) async throws -> (DecodedEvidence, Duration) {
+            let directory = root.appending(path: ranged ? "candidate" : "reference")
+            let cache = LocalSourceCache(workRoot: directory, minimumFreeBytes: 0,
+                                         rangeReads: ranged ? (sample == nil ? true : nil) : false)
+            let start = ContinuousClock.now
+            let (evidence, path) = try await cache.withMedia(for: asset) { input in
+                let result = try await Self.decodeEvidence(input, in: directory,
+                                                          segments: segments, checkAudio: sample != nil)
+                if !ranged, sample != nil {
+                    // Reuse the test's temporary file as a camera card, never
+                    // link to or modify the actual source.
+                    try FileManager.default.linkItem(at: input.url, to: card)
+                }
+                if ranged {
+                    let ranges = try XCTUnwrap(input.ranges)
+                    print("Read \(ranges.reads.source)/\(asset.fileSize), frames \(result.frames.count), description \(result.descriptionFrames.count), WAV \(result.audio.map(\.count))")
+                    if sample == nil {
+                        XCTAssertTrue(ranges.isComplete)
+                        XCTAssertEqual(ranges.reads.source, asset.fileSize)
+                    } else {
+                        XCTAssertFalse(ranges.isComplete)
+                        XCTAssertGreaterThan(ranges.reads.source, 0)
+                        XCTAssertLessThan(ranges.reads.source, asset.fileSize)
+                    }
+                }
+                return (result, input.url)
+            }
+            try await cache.removeAll(whileIdle: { false })
+            XCTAssertTrue(FileManager.default.fileExists(atPath: path.path))
+            try await cache.removeAll(whileIdle: { true })
+            XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
+            return (evidence, start.duration(to: .now))
+        }
+        let candidateFirst = ProcessInfo.processInfo.environment["MEDIA_MEMORY_RANGE_FIRST"] == "1"
+        let first = try await run(ranged: candidateFirst)
+        let second = try await run(ranged: !candidateFirst)
+        print("Candidate first \(candidateFirst), first \(first.1), second \(second.1)")
+        XCTAssertEqual(first.0.timeline, second.0.timeline)
+        XCTAssertEqual(first.0.frameTimes, second.0.frameTimes)
+        XCTAssertEqual(first.0.frames, second.0.frames)
+        XCTAssertEqual(first.0.descriptionTimes, second.0.descriptionTimes)
+        XCTAssertEqual(first.0.descriptionFrames, second.0.descriptionFrames)
+        XCTAssertEqual(first.0.audio, second.0.audio)
+
+        if sample != nil {
+            // Simulate both sides of a card-to-library export in one temporary
+            // directory. Only the verified, published output becomes the asset.
+            let local = try assetRecord(id: "selection", source: card)
+            let item = CullingItem(asset: CullingAssetSnapshot(local),
+                annotation: CullingAnnotation(grade: 5, sourceFingerprint: local.fingerprint, revision: 1),
+                review: CullingReview(sourceFingerprint: local.fingerprint, annotationRevision: 1),
+                suggestion: nil, isAvailable: true)
+            let cache = LocalSourceCache(workRoot: root, minimumFreeBytes: 0)
+            let package = try await CullingExporter(sourceCache: cache).export(
+                sources: [.init(item: item, url: card)], to: root, batchName: "selection")
+            let scan = try await MediaScanner().scanExport(directory: package.appending(path: "originals"), in: root)
+            XCTAssertEqual(scan.assets.count, 1)
+            let output = URL(fileURLWithPath: try XCTUnwrap(scan.assets.first?.standardizedPath))
+            let exported = try assetRecord(id: "published", source: output)
+            let decoded = try await cache.withMedia(for: exported) { input in
+                let ranges = try XCTUnwrap(input.ranges)
+                let evidence = try await Self.decodeEvidence(input, in: root.appending(path: "from-card"),
+                                                            segments: segments, checkAudio: true)
+                print("After export: original \(ranges.reads.original), destination \(ranges.reads.source)")
+                XCTAssertGreaterThan(ranges.reads.original, 0)
+                XCTAssertEqual(ranges.reads.source, 0)
+                return evidence
+            }
+            XCTAssertEqual(decoded, first.0)
+            try await cache.removeAll()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: root.appending(path: "SourceCache").path))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
+        }
+    }
+
+    func testRangeInputRejectsMiddleRewriteAndFillsHolesForFileOnlyConsumers() async throws {
+        let temporary = try ProcessingTemporaryDirectory()
+        let source = temporary.url.appending(path: "input.mp4")
+        let bytes = Data(repeating: 4, count: 4_194_307)
+        try bytes.write(to: source)
+        let asset = try assetRecord(id: "video", source: source)
+        let file = temporary.url.appending(path: "scratch.mp4")
+        let ranges = try RangeMediaSource(url: source, version: SourceVersion(source), cache: file,
+                                          rootID: asset.rootID, hint: nil)
+        defer { ranges.stop() }
+        let input = MediaInput(url: file, ranges: ranges)
+        let value = try await input.decode { source -> Data in
+            if source.ranges != nil { throw CocoaError(.fileReadUnknown) }
+            return try Data(contentsOf: source.url)
+        }
+        XCTAssertEqual(value, bytes)
+        XCTAssertEqual(ranges.reads.source, asset.fileSize)
+        try await ranges.complete()
+        XCTAssertEqual(ranges.reads.source, asset.fileSize)
+        let handle = try FileHandle(forWritingTo: source)
+        try handle.seek(toOffset: 900_000)
+        try handle.write(contentsOf: Data([0]))
+        try handle.close()
+        try FileManager.default.setAttributes([.modificationDate: asset.modificationDate], ofItemAtPath: source.path)
+        XCTAssertThrowsError(try ranges.validate()) { error in
+            guard case LocalSourceCacheError.sourceChanged = error else { return XCTFail("\(error)") }
+        }
+    }
+
+    func testRangeCacheRejectsScratchChangesAndHonorsCancellation() async throws {
+        let temporary = try ProcessingTemporaryDirectory()
+        let source = temporary.url.appending(path: "input.mp4")
+        let file = temporary.url.appending(path: "scratch.mp4")
+        try Data(repeating: 3, count: 164_000).write(to: source)
+        let ranges = try RangeMediaSource(url: source, version: SourceVersion(source), cache: file,
+                                          rootID: "root", hint: nil)
+        defer { ranges.stop() }
+        let input = MediaInput(url: file, ranges: ranges)
+        do {
+            try await input.decode { _ in throw CancellationError() }
+            XCTFail("Unexpected retry")
+        } catch is CancellationError { }
+        XCTAssertEqual(ranges.reads.source, 0)
+        try await ranges.complete()
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seek(toOffset: 80_000)
+        try handle.write(contentsOf: Data([0]))
+        try handle.close()
+        XCTAssertThrowsError(try ranges.validate()) { error in
+            guard case LocalSourceCacheError.invalidCachedCopy = error else { return XCTFail("\(error)") }
+        }
     }
 
     func testSentenceAggregationProducesSentenceRanges() {

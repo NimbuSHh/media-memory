@@ -130,7 +130,9 @@ public actor CullingSourceCatalog {
             state = registered
             access[root.id] = scope
             if isDirectory {
-                let enumeration = try await scanner.enumerateRoot(rootURL: source)
+                let enumeration = try await PipelineTiming.measure("culling_enumeration", id: PipelineTiming.cullingID) {
+                    try await scanner.enumerateRoot(rootURL: source)
+                }
                 try Task.checkCancellation()
                 let candidates = enumeration.candidates.sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
                 if candidates.isEmpty {

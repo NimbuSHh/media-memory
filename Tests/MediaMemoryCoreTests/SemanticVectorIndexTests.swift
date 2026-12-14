@@ -3,6 +3,21 @@ import Foundation
 import XCTest
 
 final class SemanticVectorIndexTests: XCTestCase {
+    func testLimitedRankingMatchesEveryScoreAndTieInFullOrdering() {
+        var records: [StoredEmbedding] = []
+        for i in (0..<751).reversed() {
+            let row: [Float] = [Float(i % 11 - 5), Float(i % 7 - 3)]
+            records.append(StoredEmbedding(segmentID: "id-\(i)", values: row))
+        }
+        let index = SemanticVectorIndex(records: records)
+        let all = index.ranked(query: [1, 2])
+        for count in [0, 1, 2, 20, 100, 400, 800] {
+            let limited = index.ranked(query: [1, 2], limit: count)
+            XCTAssertEqual(limited.map(\.segmentID), all.prefix(count).map(\.segmentID))
+            XCTAssertEqual(limited.map(\.score), all.prefix(count).map(\.score))
+        }
+    }
+
     func testRanksNormalizedVectorsByCosineSimilarity() {
         let index = SemanticVectorIndex(records: [
             StoredEmbedding(segmentID: "unrelated", values: [0, 1]),

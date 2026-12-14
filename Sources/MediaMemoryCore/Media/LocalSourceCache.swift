@@ -28,7 +28,8 @@ public enum LocalSourceCacheError: Error, LocalizedError, Sendable {
     }
 }
 
-/// Keeps exactly one verified source-video snapshot on local storage.
+/// Owns one source at a time. Verified ranges and complete snapshots share
+/// the same queue slot, cancellation, lease and cleanup rules.
 ///
 /// The cache is shared by segmentation, evidence extraction, and description.
 /// Queue ownership is released only after all jobs finish. Once the last
@@ -46,7 +47,8 @@ public actor LocalSourceCache {
         let url: URL
         let fileSize: Int64
         let contentFingerprint: String
-        let fullSHA256: String
+        let fullSHA256: String?
+        var ranges: RangeMediaSource?
     }
 
     private struct FullCopyDigest: Equatable, Sendable {
@@ -60,7 +62,18 @@ public actor LocalSourceCache {
     private let availableCapacity: AvailableCapacity
     private let authorizeSource: AuthorizeSource
     private let operationGate = AsyncOperationGate()
+    // Only the last serial description of a source uses this gate. The next
+    // source may decode one segment, but cannot start a second model workload.
+    nonisolated let serialDescription = AsyncOperationGate()
     private var entry: Entry?
+    private var exportHints = [String: ExportReadHint]()
+    private let rangeReads: Bool?
+
+    func acceptExport(_ hints: [String: ExportReadHint]) {
+        // One bounded, process-local batch. No persistent links to camera media.
+        exportHints = hints
+    }
+
     private var stagingTask: Task<Void, Never>?
     private var stagingOwner: String?
     private var staged = false
@@ -74,6 +87,7 @@ public actor LocalSourceCache {
         minimumFreeBytes: Int64 = LocalSourceCache.defaultMinimumFreeBytes,
         maximumSourceBytes: Int64 = LocalSourceCache.defaultMaximumSourceBytes,
         availableCapacity: AvailableCapacity? = nil,
+        rangeReads: Bool? = nil,
         authorizeSource: @escaping AuthorizeSource = { _ in }
     ) {
         root = workRoot.standardizedFileURL
@@ -82,9 +96,14 @@ public actor LocalSourceCache {
         self.maximumSourceBytes = max(1, maximumSourceBytes)
         self.availableCapacity = availableCapacity ?? LocalSourceCache.volumeAvailableCapacity
         self.authorizeSource = authorizeSource
+        self.rangeReads = rangeReads ?? ProcessInfo.processInfo.environment["MEDIA_MEMORY_RANGE_READS"].map { $0 == "1" }
     }
 
     public func localURL(for asset: MediaAssetRecord) async throws -> URL {
+        try await withLocalURL(for: asset) { $0 }
+    }
+
+    func workingURL(for asset: MediaAssetRecord) async throws -> URL {
         if activeLeaseCount > 0, let entry {
             guard entry.assetID == asset.id,
                   entry.fingerprint == asset.fingerprint else {
@@ -110,6 +129,16 @@ public actor LocalSourceCache {
     public func withLocalURL<Value: Sendable>(
         for asset: MediaAssetRecord,
         operation: @escaping @Sendable (URL) async throws -> Value
+    ) async throws -> Value {
+        try await withMedia(for: asset) { input in
+            try await input.ranges?.complete()
+            return try await operation(input.url)
+        }
+    }
+
+    func withMedia<Value: Sendable>(
+        for asset: MediaAssetRecord,
+        operation: @escaping @Sendable (MediaInput) async throws -> Value
     ) async throws -> Value {
         // A timed-out AVFoundation task may keep an outer lease while a nested
         // operation asks for the same source. Reuse it directly instead of
@@ -140,10 +169,10 @@ public actor LocalSourceCache {
 
     private func runLeased<Value: Sendable>(
         url: URL,
-        operation: @escaping @Sendable (URL) async throws -> Value
+        operation: @escaping @Sendable (MediaInput) async throws -> Value
     ) async throws -> Value {
         do {
-            let value = try await operation(url)
+            let value = try await operation(MediaInput(url: url, ranges: entry?.ranges))
             releaseLease()
             return value
         } catch {
@@ -202,8 +231,8 @@ public actor LocalSourceCache {
                     guard fingerprints.light == asset.fingerprint, fingerprints.content == entry.contentFingerprint
                     else { throw LocalSourceCacheError.sourceChanged }
                 } catch {
-                    self.entry = nil
                     try removeAllFiles()
+                    self.entry = nil
                     try Task.checkCancellation()
                 }
             }
@@ -221,6 +250,9 @@ public actor LocalSourceCache {
                 }
                 try removeAllFiles()
                 self.entry = nil
+                // An in-flight change must not silently start a different
+                // version under the same lightweight library fingerprint.
+                if entry.ranges != nil { throw error }
             }
         }
 
@@ -254,6 +286,7 @@ public actor LocalSourceCache {
         try await authorizeSource(asset)
         try Task.checkCancellation()
         let sourceURL = URL(fileURLWithPath: asset.standardizedPath).standardizedFileURL
+        let initialVersion = try? SourceVersion(sourceURL)
         let before = try FileFingerprint.snapshot(for: sourceURL)
         let (beforeFingerprint, sourceContentFingerprint) = try FileFingerprint.fingerprints(
             for: sourceURL, snapshot: before
@@ -291,17 +324,68 @@ public actor LocalSourceCache {
         let partialURL = partialDirectory.appending(path: filename)
         let finalURL = finalDirectory.appending(path: filename)
 
+        let exported = exportHints.removeValue(forKey: sourceURL.path)
+        let hint = exported?.destination == initialVersion ? exported : nil
+        // Keep the full-copy space reserve even for sparse media, so the
+        // decoder can always fall back without allocating another snapshot.
+        if asset.mediaKind == .video, asset.videoTrackCount == 1,
+           sourceURL.pathExtension.lowercased() == "mp4",
+           RangeMediaSource.eligibleSizes.contains(before.fileSize),
+           let version = initialVersion, version.size == before.fileSize,
+           rangeReads ?? (hint?.blocks.isEmpty == false ||
+               (try? sourceURL.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == false) {
+            try FileManager.default.createDirectory(at: finalDirectory, withIntermediateDirectories: true)
+            do {
+                let ranges = try RangeMediaSource(url: sourceURL, version: version, cache: finalURL,
+                                                  rootID: asset.rootID, hint: hint)
+                let supported = try? await AsyncTimeout.run(for: .seconds(15), operationName: "检查视频轨道") {
+                    try await ranges.supportsRangeDecoding()
+                }
+                try Task.checkCancellation()
+                try ranges.validate()
+                if supported != true {
+                    try await ranges.complete()
+                    PipelineTiming.mark("range_full_fallback", id: asset.id)
+                }
+                try ranges.validate()
+                entry = Entry(assetID: asset.id, fingerprint: asset.fingerprint, url: finalURL,
+                              fileSize: before.fileSize, contentFingerprint: sourceContentFingerprint,
+                              fullSHA256: nil, ranges: ranges)
+                PipelineTiming.mark("source_ranges", id: asset.id)
+                return finalURL
+            } catch {
+                try FileManager.default.removeItem(at: finalDirectory)
+                try Task.checkCancellation()
+                throw error
+            }
+        }
+
         try FileManager.default.createDirectory(
             at: partialDirectory,
             withIntermediateDirectories: true
         )
         do {
             let copiedDigest = try await PipelineTiming.measure("source_copy", id: asset.id) {
-                try await Self.copyFile(from: sourceURL, to: partialURL)
+                if let hint {
+                    // Photos and formats requiring a complete local URL. A
+                    // missing card or a different SHA must fall back to the NAS.
+                    if let local = try? await Self.copyFile(from: hint.original, to: partialURL, hint: hint),
+                       local.sha256 == hint.sha256, local.byteCount == before.fileSize,
+                       try SourceVersion(sourceURL) == hint.destination {
+                        PipelineTiming.mark("source_from_export", id: asset.id)
+                        return local
+                    }
+                    try Task.checkCancellation()
+                    if FileManager.default.fileExists(atPath: partialURL.path) {
+                        try FileManager.default.removeItem(at: partialURL)
+                    }
+                }
+                return try await Self.copyFile(from: sourceURL, to: partialURL)
             }
             let after = try FileFingerprint.snapshot(for: sourceURL)
             let afterFingerprint = try FileFingerprint.lightFingerprint(for: sourceURL, snapshot: after)
-            guard after == before, afterFingerprint == asset.fingerprint else {
+            guard after == before, afterFingerprint == asset.fingerprint,
+                  try hint == nil || SourceVersion(sourceURL) == hint?.destination else {
                 throw LocalSourceCacheError.sourceChanged
             }
 
@@ -344,6 +428,14 @@ public actor LocalSourceCache {
             return nil
         }
         return entry.assetID
+    }
+
+    func canPrepareNextSource(_ next: MediaAssetRecord) -> Bool {
+        guard let available = try? availableCapacity(root),
+              next.fileSize > 0, next.fileSize <= maximumSourceBytes,
+              next.fileSize <= available / 4 else { return false }
+        // Leave room for decoded inputs in addition to the source reserve.
+        return available - next.fileSize - minimumFreeBytes >= 64 * 1_024 * 1_024
     }
 
     /// 仅在同一份已经过全量回读校验的原片上生成可复用的派生证明。
@@ -401,10 +493,21 @@ public actor LocalSourceCache {
     }
 
     public func removeAll() async throws {
+        try await removeAll(whileIdle: { true })
+    }
+
+    /// Waiting for an AVFoundation lease may outlive a pause. Do not evict
+    /// the source of a newly resumed queue.
+    public func removeAll(whileIdle idle: @escaping @Sendable () async -> Bool) async throws {
+        guard await idle() else { return }
         stagingTask?.cancel()
         try await operationGate.acquire()
         do {
             await waitForLeases()
+            guard await idle() else {
+                await operationGate.release()
+                return
+            }
             try removeAllFiles()
             entry = nil
             staged = false
@@ -508,6 +611,13 @@ public actor LocalSourceCache {
     }
 
     private func removeAllFiles() throws {
+        if let ranges = entry?.ranges {
+            ranges.stop()
+            if PipelineTiming.enabled, let entry {
+                let reads = ranges.reads
+                PipelineTiming.mark("range_source_\(reads.source)_original_\(reads.original)", id: entry.assetID)
+            }
+        }
         audioTransfer = nil
         frameTransfer = nil
         guard FileManager.default.fileExists(atPath: root.path) else { return }
@@ -515,6 +625,7 @@ public actor LocalSourceCache {
     }
 
     private func validate(_ entry: Entry) throws {
+        if let ranges = entry.ranges { return try ranges.validate() }
         let snapshot = try FileFingerprint.snapshot(for: entry.url)
         let fingerprint = try FileFingerprint.sampledContentFingerprint(
             for: entry.url,
@@ -564,11 +675,12 @@ public actor LocalSourceCache {
 
     private nonisolated static func copyFile(
         from source: URL,
-        to destination: URL
+        to destination: URL,
+        hint: ExportReadHint? = nil
     ) async throws -> FullCopyDigest {
         let task = Task.detached(priority: .utility) {
             FileManager.default.createFile(atPath: destination.path, contents: nil)
-            let input = try FileHandle(forReadingFrom: source)
+            let input = try hint?.openOriginal() ?? FileHandle(forReadingFrom: source)
             let output = try FileHandle(forWritingTo: destination)
             var hasher = SHA256()
             var byteCount: Int64 = 0
@@ -582,6 +694,7 @@ public actor LocalSourceCache {
                       !chunk.isEmpty else { break }
                 hasher.update(data: chunk)
                 byteCount += Int64(chunk.count)
+                if let hint, byteCount > hint.destination.size { throw LocalSourceCacheError.sourceChanged }
                 try output.write(contentsOf: chunk)
             }
             try output.synchronize()

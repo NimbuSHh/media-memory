@@ -3,6 +3,29 @@ import Foundation
 import XCTest
 
 final class SearchServiceTests: XCTestCase {
+    func testStreamingIndexMatchesSnapshotAndObservesNextCommit() async throws {
+        let fixture = try await SearchFixture()
+        let database = try MediaDatabase(readOnlyURL: fixture.root.appending(path: "test.sqlite"))
+        let model = fixture.configuration.embedding.derivationID
+        let versions = [SegmentIndexer.inputVersion(for: fixture.configuration)]
+        let first = try await database.updatedVectorIndex(modelID: model, inputVersions: versions, cachedRevision: nil)
+        let loaded = try XCTUnwrap(first)
+        let unchanged = try await database.updatedVectorIndex(
+            modelID: model, inputVersions: versions, cachedRevision: loaded.revision
+        )
+        XCTAssertNil(unchanged)
+        let next = try await fixture.indexNext(transcript: "新片段")
+        let update = try await database.updatedVectorIndex(
+            modelID: model, inputVersions: versions, cachedRevision: loaded.revision
+        )
+        let index = try XCTUnwrap(update).index
+        let stored = try await database.storedEmbeddings(modelID: model, inputVersions: versions)
+        let expected = SemanticVectorIndex(records: stored)
+        XCTAssertEqual(index.segmentIDs, expected.segmentIDs)
+        XCTAssertEqual(index.ranked(query: [0, 1]).first?.segmentID, next)
+        XCTAssertEqual(index.ranked(query: [1, 2]).map(\.score), expected.ranked(query: [1, 2]).map(\.score))
+    }
+
     func testBatchedSearchIncludesSemanticOnlyCandidatesAcrossChunks() async throws {
         let fixture = try await SearchFixture()
         var ids = Set((0..<900).map { "absent-\($0)" })
@@ -88,6 +111,29 @@ final class SearchServiceTests: XCTestCase {
             segmentID: fixture.segmentID
         )
         XCTAssertFalse(derivationContext?.evidence.contains { $0.kind == .visual } == true)
+    }
+
+    func testRepeatedDescriptionPreservesCompleteFTSAndRepairsMissingRows() async throws {
+        let fixture = try await SearchFixture()
+        let db = try SQLiteConnection(url: fixture.root.appending(path: "test.sqlite"))
+        try await fixture.saveDescription(summary: "大桥", visibleDetails: ["一辆车"])
+        // Leave a larger rowid present so a delete/reinsert cannot reuse the old IDs.
+        try db.execute("INSERT INTO evidence_fts(segment_id, evidence_type, evidence_id, text) VALUES ('sentinel','ocr','test','test')")
+        func rowIDs() throws -> [Int64] {
+            let rows = try db.prepare("SELECT rowid FROM evidence_fts WHERE evidence_type='visual' ORDER BY rowid")
+            var result = [Int64]()
+            while try rows.step() { result.append(rows.integer(at: 0)) }
+            return result
+        }
+        let ids = try rowIDs()
+        XCTAssertEqual(ids.count, 2)
+        try await fixture.saveDescription(summary: "大桥", visibleDetails: ["一辆车"], uncertainty: ["距离不详"])
+        XCTAssertEqual(try rowIDs(), ids)
+        try db.execute("DELETE FROM evidence_fts WHERE evidence_type='visual' AND text='一辆车'")
+        try await fixture.saveDescription(summary: "大桥", visibleDetails: ["一辆车"])
+        let hits = try await fixture.database.literalSearch(query: "一辆车")
+        XCTAssertEqual(hits.map(\.segmentID), [fixture.segmentID])
+        XCTAssertEqual(try rowIDs().count, 2)
     }
 
     func testReplacingVisualDescriptionRemovesStaleRecall() async throws {

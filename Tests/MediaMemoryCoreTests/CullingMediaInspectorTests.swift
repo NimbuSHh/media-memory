@@ -447,6 +447,36 @@ final class CullingMediaInspectorTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(thumbnail.sourceToken.fingerprint, asset.fingerprint)
     }
 
+    func testSequentialVideoSamplingPreservesActualTimesPixelsAndChecksEveryFrame() async throws {
+        let directory = try InspectionTestDirectory(), url = directory.url.appending(path: "rotated.mov")
+        try await writeVideo(url: url)
+        let asset = try makeAsset(url, kind: .video)
+        let inspector = CullingMediaInspector()
+        let times = CullingAutoAnalyzer.sampleTimes(durationMS: asset.durationMS)
+        var expected = [Data](), actual = [Data]()
+        var referenceTimes = [Int64](), actualTimes = [Int64]()
+        for ms in times {
+            let frame = try await inspector.videoThumbnail(asset: asset, url: url, timeMS: ms, maximumPixelSize: 960)
+            expected.append(try CullingAutoAnalyzer.jpeg(frame.image))
+            referenceTimes.append(frame.actualTimeMS)
+        }
+        try await inspector.sampleVideo(asset: asset, url: url, times: times, maximumPixelSize: 960, reuse: true) { frame in
+            actual.append(try CullingAutoAnalyzer.jpeg(frame.image))
+            actualTimes.append(frame.actualTimeMS)
+        }
+        XCTAssertEqual(actualTimes, referenceTimes)
+        XCTAssertEqual(actual, expected)
+        var delivered = 0
+        do {
+            try await inspector.sampleVideo(asset: asset, url: url, times: times, maximumPixelSize: 960, reuse: true) { _ in
+                delivered += 1
+                if delivered == 1 { try Data([0, 1, 2]).write(to: url, options: .atomic) }
+            }
+            XCTFail("A retained decoder cannot serve a replaced source")
+        } catch CullingInspectionError.sourceChanged { }
+        XCTAssertEqual(delivered, 1)
+    }
+
     private func makeAsset(_ url: URL, kind: MediaKind = .image) throws -> MediaAssetRecord {
         let snapshot = try FileFingerprint.snapshot(for: url)
         return MediaAssetRecord(id: UUID().uuidString, rootID: "synthetic-test", relativePath: url.lastPathComponent,

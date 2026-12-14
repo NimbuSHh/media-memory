@@ -808,17 +808,18 @@ struct CullingWorkspace: View {
     }
 
     private var gradingBar: some View {
-        VStack(spacing: 8) {
+        let selection = model.selectedItems
+        return VStack(spacing: 8) {
             HStack(spacing: 6) {
-                Text("已选 \(model.selectedItems.count) 项").font(.caption).frame(minWidth: 72, alignment: .leading)
+                Text("已选 \(selection.count) 项").font(.caption).frame(minWidth: 72, alignment: .leading)
                 ForEach(1...5, id: \.self) { value in
                     Button("\(value) ★") { model.grade(value) }
-                        .disabled(model.selectedItems.isEmpty)
-                        .tint(model.selectedItems.count == 1 && model.current?.currentGrade == value ? .orange : nil)
+                        .disabled(selection.isEmpty)
+                        .tint(selection.count == 1 && model.current?.currentGrade == value ? .orange : nil)
                         .help(CullingViewModel.gradeLabel(value))
                 }
-                Button("X 删除候选") { model.grade(-1) }.disabled(model.selectedItems.isEmpty).help("只保存候选标记，不删除文件")
-                Button("清除评级") { model.grade(nil) }.disabled(model.selectedItems.isEmpty)
+                Button("X 删除候选") { model.grade(-1) }.disabled(selection.isEmpty).help("只保存候选标记，不删除文件")
+                Button("清除评级") { model.grade(nil) }.disabled(selection.isEmpty)
                     .help("按 0 将选中素材设为未评级；不会删除原片，也不会立即恢复自动星级。")
                 Button("使用自动评级", action: model.restoreAutomaticGrade)
                     .disabled(!model.canRestoreAutomaticGrade)
@@ -835,8 +836,8 @@ struct CullingWorkspace: View {
                 Spacer()
                 Button("确认评级", action: model.confirmExisting)
                     .help("可选：记录哪些评级已由你确认，不影响导出。手动改星级也会记录为已确认。")
-                    .disabled(model.selectedItems.isEmpty || model.selectedItems.contains { $0.currentGrade == nil }
-                        || model.selectedItems.allSatisfy { $0.isReviewed })
+                    .disabled(selection.isEmpty || selection.contains { $0.currentGrade == nil }
+                        || selection.allSatisfy { $0.isReviewed })
             }.font(.caption)
         }.padding(12).disabled(model.isBusy)
     }

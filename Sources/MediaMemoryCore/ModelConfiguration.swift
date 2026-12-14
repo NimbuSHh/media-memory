@@ -147,13 +147,22 @@ public struct ModelConfiguration: Codable, Equatable, Sendable {
     public let embedding: ModelEndpoint
     public let description: ModelEndpoint
     public let localWorker: Worker?
+    /// Scheduling only. Never included in endpoint, evidence or prompt identity.
+    public static let descriptionConcurrencyRange = 1...4
+    public let descriptionConcurrency: Int
+
+    static func boundedConcurrency(_ value: Int) -> Int {
+        let bounds = descriptionConcurrencyRange
+        return min(bounds.upperBound, max(bounds.lowerBound, value))
+    }
 
     public init(
         asr: ModelEndpoint,
         aligner: ModelEndpoint,
         embedding: ModelEndpoint,
         description: ModelEndpoint,
-        localWorker: Worker?
+        localWorker: Worker?,
+        descriptionConcurrency: Int = 1
     ) {
         schemaVersion = Self.currentSchemaVersion
         self.asr = asr
@@ -161,6 +170,7 @@ public struct ModelConfiguration: Codable, Equatable, Sendable {
         self.embedding = embedding
         self.description = description
         self.localWorker = localWorker
+        self.descriptionConcurrency = Self.boundedConcurrency(descriptionConcurrency)
     }
 
     public var usesLocalWorker: Bool {
@@ -312,6 +322,7 @@ public struct ModelConfiguration: Codable, Equatable, Sendable {
         case embedding
         case description
         case localWorker
+        case descriptionConcurrency
         case omlx
         case worker
     }
@@ -329,6 +340,9 @@ public struct ModelConfiguration: Codable, Equatable, Sendable {
             throw ModelConfigurationError.unsupportedSchemaVersion(version)
         }
 
+        descriptionConcurrency = Self.boundedConcurrency(
+            try container.decodeIfPresent(Int.self, forKey: .descriptionConcurrency) ?? 1
+        )
         if version >= 2 {
             schemaVersion = Self.currentSchemaVersion
             asr = try container.decode(ModelEndpoint.self, forKey: .asr)
@@ -380,6 +394,7 @@ public struct ModelConfiguration: Codable, Equatable, Sendable {
         try container.encode(embedding, forKey: .embedding)
         try container.encode(description, forKey: .description)
         try container.encodeIfPresent(localWorker, forKey: .localWorker)
+        try container.encode(descriptionConcurrency, forKey: .descriptionConcurrency)
     }
 
     /// SwiftPM's generated accessor looks beside the executable, while a
@@ -429,7 +444,7 @@ extension ModelConfigurationError: LocalizedError {
     }
 }
 
-private extension URL {
+extension URL {
     var isLoopbackHost: Bool {
         guard let host = host?.lowercased() else { return false }
         return host == "localhost" || host == "127.0.0.1" || host == "::1"

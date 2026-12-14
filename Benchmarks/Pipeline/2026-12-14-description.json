@@ -1,0 +1,287 @@
+{
+  "date": "2026-12-14",
+  "scope": "Local Xcode debug core pipeline, one file per library root, isolated database, serial sources, standard local settings, network files read in place. Times exclude the separately measured queries. No app launch or export in measurement. Never sum overlapping stages.",
+  "model": "Qwen4-35B-A3B-oQ4e-mtp",
+  "description_concurrency": 1,
+  "fixtures": {
+    "video_ms": [
+      17017,
+      1001,
+      3003,
+      2002,
+      4004
+    ],
+    "images": 1,
+    "source_bytes": 552058863,
+    "segments": 6,
+    "frames": 18,
+    "asr_rows": 3,
+    "ocr_rows": 5,
+    "vectors": 6,
+    "fts_rows": 48
+  },
+  "reference": {
+    "passes": {
+      "scan": {
+        "wall_s": 98.205089,
+        "segments": 6,
+        "verified_reuse": 0,
+        "calls": 6,
+        "query_suite_s": 0.430029,
+        "nonempty_query_lists": 16,
+        "range_source_bytes_only": 296775663,
+        "selected_stage_sums_s": {
+          "timeline": 32.405718,
+          "frame_extract": 5.117025,
+          "asr": 1.181398,
+          "alignment": 2.927281,
+          "ocr": 1.2744,
+          "embedding": 10.214769,
+          "description_frames": 2.245634,
+          "description_model": 35.299655,
+          "description_commit": 0.005763
+        }
+      },
+      "reindex": {
+        "wall_s": 90.547858,
+        "segments": 6,
+        "verified_reuse": 0,
+        "calls": 6,
+        "query_suite_s": 0.241544,
+        "nonempty_query_lists": 16,
+        "range_source_bytes_only": 370700271,
+        "selected_stage_sums_s": {
+          "frame_extract": 42.084461,
+          "asr": 0.803096,
+          "alignment": 1.088136,
+          "ocr": 1.239832,
+          "embedding": 8.48866,
+          "description_frames": 4.859717,
+          "description_model": 29.02324,
+          "description_commit": 0.007515
+        }
+      }
+    },
+    "worker_peak_bytes": 8003895432
+  },
+  "candidate": {
+    "passes": {
+      "scan": {
+        "wall_s": 93.018541,
+        "segments": 6,
+        "verified_reuse": 0,
+        "calls": 6,
+        "query_suite_s": 0.205961,
+        "nonempty_query_lists": 16,
+        "range_source_bytes_only": 335769583,
+        "selected_stage_sums_s": {
+          "timeline": 31.39511,
+          "frame_extract": 6.685212,
+          "asr": 1.657515,
+          "alignment": 1.932275,
+          "ocr": 1.256058,
+          "embedding": 10.033132,
+          "description_frames": 3.469805,
+          "description_model": 26.780107,
+          "description_commit": 0.004584
+        }
+      },
+      "reindex": {
+        "wall_s": 40.852757,
+        "segments": 6,
+        "verified_reuse": 6,
+        "calls": 0,
+        "query_suite_s": 0.142653,
+        "nonempty_query_lists": 16,
+        "range_source_bytes_only": 261479178,
+        "selected_stage_sums_s": {
+          "frame_extract": 26.866824,
+          "asr": 0.753037,
+          "alignment": 0.294539,
+          "ocr": 1.011393,
+          "embedding": 7.186754,
+          "description_frames": 2.687861,
+          "description_model": 0.015087,
+          "description_commit": 0.002731
+        }
+      },
+      "force": {
+        "wall_s": 65.492591,
+        "segments": 6,
+        "verified_reuse": 0,
+        "calls": 6,
+        "query_suite_s": 0.261643,
+        "nonempty_query_lists": 16,
+        "range_source_bytes_only": 334195560,
+        "selected_stage_sums_s": {
+          "frame_extract": 20.324159,
+          "asr": 0.784415,
+          "alignment": 0.564688,
+          "ocr": 1.072228,
+          "embedding": 7.521836,
+          "description_frames": 4.877844,
+          "description_model": 27.993903,
+          "description_commit": 0.007978
+        }
+      }
+    },
+    "worker_peak_bytes": 8003895552
+  },
+  "checks": {
+    "same_canonical_request_vs_reference": 6,
+    "same_structured_content_vs_reference": 6,
+    "same_output_rows_and_jpeg_in_candidate": true,
+    "same_ordered_hits_scores_playback_intervals_in_candidate": true,
+    "queries_per_pass": {
+      "literal": 8,
+      "hybrid": 8
+    },
+    "local_chat_completions_in_candidate": [
+      6,
+      0,
+      6
+    ],
+    "local_asr_calls_in_candidate": 15
+  },
+  "probes": {
+    "embedding_model_as_generator": {
+      "wall_s_by_sample": [
+        18.266,
+        13.48,
+        13.905,
+        13.662,
+        15.281,
+        13.3
+      ],
+      "max_tokens": 800,
+      "valid": 0
+    },
+    "independent_videos": {
+      "groups": [
+        2,
+        3
+      ],
+      "separate_service_s": [
+        31.58,
+        26.06
+      ],
+      "grouped_wall_s": [
+        10.636,
+        10.066
+      ],
+      "exact": 0,
+      "visible_details_before_after": [
+        28,
+        24
+      ],
+      "lost_visual_term_segment_pairs": 1,
+      "added_visual_term_segment_pairs": 2
+    },
+    "adjacent_segments": {
+      "input_tokens": 13841,
+      "generated_tokens": 222,
+      "finish_reason": "stop",
+      "expected_objects": 2,
+      "actual_objects": 1,
+      "wall_s": 12.995
+    }
+  },
+  "readonly_library": {
+    "descriptions": 1941,
+    "distinct_summary_and_details": 1941,
+    "previous_request_sha256": 0,
+    "ordered_frame_sequences": 1977,
+    "distinct_perceptual_sequences": 1976,
+    "active_literal_segment_counts_with_and_without_visual": {
+      "人物": [
+        530,
+        0
+      ],
+      "画面": [
+        1861,
+        0
+      ],
+      "白色": [
+        1742,
+        0
+      ],
+      "背景": [
+        1595,
+        0
+      ],
+      "文字": [
+        144,
+        0
+      ],
+      "手": [
+        897,
+        18
+      ],
+      "室内": [
+        167,
+        1
+      ],
+      "天空": [
+        826,
+        0
+      ]
+    }
+  },
+  "limits": "Single small sequence. NAS bytes, OS cache and server latency vary. Worker MLX high-water readings do not measure whole-system memory. No guarantee of bitwise deterministic regeneration, unseen material equivalence or overall 100x speedup.",
+  "two_segments": {
+    "source_bytes": 269157511,
+    "ranges_ms": [
+      [
+        0,
+        7200
+      ],
+      [
+        7200,
+        17017
+      ]
+    ],
+    "frames": 15,
+    "same_rows_and_searches": true,
+    "note": "Correctness only. Concurrent build and other server activity.",
+    "passes": {
+      "scan": {
+        "wall_s": 58.878906,
+        "segments": 2,
+        "verified_reuse": 0,
+        "calls": 2,
+        "query_suite_s": 0.741969,
+        "nonempty_query_lists": 13,
+        "range_source_bytes_only": 0,
+        "selected_stage_sums_s": {
+          "timeline": 16.611839,
+          "frame_extract": 4.076356,
+          "asr": 0.67686,
+          "ocr": 1.463677,
+          "embedding": 11.842454,
+          "description_frames": 2.889508,
+          "description_model": 30.815418,
+          "description_commit": 0.001842
+        }
+      },
+      "reindex": {
+        "wall_s": 32.929849,
+        "segments": 2,
+        "verified_reuse": 2,
+        "calls": 0,
+        "query_suite_s": 0.308988,
+        "nonempty_query_lists": 13,
+        "range_source_bytes_only": 150930567,
+        "selected_stage_sums_s": {
+          "frame_extract": 25.279693,
+          "asr": 0.391382,
+          "ocr": 0.516641,
+          "embedding": 9.163943,
+          "description_frames": 6.93598,
+          "description_model": 0.013719,
+          "description_commit": 0.001507
+        }
+      }
+    },
+    "worker_peak_bytes": 6276955908
+  }
+}

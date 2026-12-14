@@ -1817,6 +1817,18 @@ private struct ModelSettingsView: View {
                     testAction: { model.testModel(.description) }
                 )
 
+                Section("建库性能") {
+                    Picker("画面描述并发度", selection: $model.settingsDraft.descriptionConcurrency) {
+                        ForEach(ModelConfiguration.descriptionConcurrencyRange, id: \.self) { count in
+                            Text(count == 1 ? "1 路（串行）" : "\(count) 路").tag(count)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Text("控制同时生成的片段描述数。单独调整并保存后立即生效，调低时会等正在处理的片段完成。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section {
                     Text("更换 ASR、对齐或向量模型后，受影响的片段会自动重新建库；旧模型不会作为备用链路保留。")
                         .font(.caption)

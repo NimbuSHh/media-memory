@@ -143,7 +143,7 @@ public actor ContentSegmenter {
             }
 
             do {
-                try await sourceCache.withLocalURL(for: target.asset) { [self] _ in
+                try await sourceCache.withMedia(for: target.asset) { [self] _ in
                     try await process(target: target, onEvent: onEvent)
                 }
                 succeeded += 1
@@ -224,19 +224,23 @@ public actor ContentSegmenter {
                 for: analysisTimeout(durationMS: target.asset.durationMS),
                 operationName: "分析视频分片边界"
             ) { [sourceCache, featureConfiguration, extractFeatures] in
-                try await sourceCache.withLocalURL(for: target.asset) { sourceURL in
+                if let extractFeatures {
+                    return try await sourceCache.withLocalURL(for: target.asset) { sourceURL in
+                        try await extractFeatures(sourceURL, featureConfiguration)
+                    }
+                }
+                return try await sourceCache.withMedia(for: target.asset) { input in
                     try await PipelineTiming.measure("timeline", id: target.asset.id) {
-                        if let extractFeatures { return try await extractFeatures(sourceURL, featureConfiguration) }
                         let length = target.asset.durationMS
                         guard PipelineOptions.audio != .off, (1...15_000).contains(length),
                               target.asset.audioTrackCount > 0, target.candidateDurationMS == nil else {
                             return try await TimelineFeatureExtractor.extract(
-                                assetURL: sourceURL, configuration: featureConfiguration
+                                input: input, configuration: featureConfiguration
                             )
                         }
-                        let audio = sourceURL.deletingLastPathComponent().appending(path: UUID().uuidString + ".wav")
+                        let audio = input.url.deletingLastPathComponent().appending(path: UUID().uuidString + ".wav")
                         let result = try await TimelineFeatureExtractor.extract(
-                            assetURL: sourceURL, configuration: featureConfiguration, wholeClip: (audio, length)
+                            input: input, configuration: featureConfiguration, wholeClip: (audio, length)
                         )
                         await sourceCache.offerAudio(audio, for: target.asset, endMS: length)
                         return result
@@ -293,6 +297,8 @@ public actor ContentSegmenter {
         }
 
         try await stage("committing", target: target, onEvent: onEvent)
+        let working = try await sourceCache.workingURL(for: target.asset)
+        try await sourceCache.validateLocalURL(working, for: target.asset)
         try await database.commitSegmentation(
             claim: target.job.claimToken,
             assetID: target.asset.id,

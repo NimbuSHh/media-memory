@@ -19,6 +19,7 @@ struct ModelSettingsDraft: Equatable, Sendable {
     var aligner = ModelEndpointDraft(transport: .localWorker)
     var embedding = ModelEndpointDraft(transport: .localWorker)
     var description = ModelEndpointDraft(transport: .openAIChatCompletion)
+    var descriptionConcurrency = 1
     var pythonLauncherPath = ""
     var modelRootPath = ""
 
@@ -353,6 +354,21 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func libraryExporter() -> CullingExporter { CullingExporter(sourceCache: sourceCache) }
+
+    /// Publication has already succeeded. Import failure must never undo it.
+    func importCullingExport(_ originals: URL) -> Bool {
+        guard database != nil, libraryTask == nil, settingsSaveTask == nil else { return false }
+        let path = originals.standardizedFileURL.path
+        if let root = roots.filter({ $0.kind == .directory && $0.isEnabled &&
+            path.hasPrefix($0.path == "/" ? "/" : $0.path + "/") }).max(by: { $0.path.count < $1.path.count }) {
+            enqueueScan(roots: [root], mode: .refresh, exportedDirectory: originals)
+        } else {
+            addMediaItems([originals])
+        }
+        return true
+    }
+
     /// 支持整目录、多选文件与单个文件的添加；文件会作为独立的 file 根入库。
     func addMediaItems(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
@@ -394,15 +410,16 @@ final class AppModel: ObservableObject {
     struct ScanRequest {
         let roots: [LibraryRootRecord]
         let mode: ScanMode
+        var exportedDirectory: URL?
     }
 
     /// 扫描请求入口：空闲即启动，否则排队，完成后由 scan 的收尾依次取队首。
-    private func enqueueScan(roots: [LibraryRootRecord], mode: ScanMode) {
+    private func enqueueScan(roots: [LibraryRootRecord], mode: ScanMode, exportedDirectory: URL? = nil) {
         guard scanTask == nil else {
-            scanQueue.append(ScanRequest(roots: roots, mode: mode))
+            scanQueue.append(ScanRequest(roots: roots, mode: mode, exportedDirectory: exportedDirectory))
             return
         }
-        startScanTask(ScanRequest(roots: roots, mode: mode))
+        startScanTask(ScanRequest(roots: roots, mode: mode, exportedDirectory: exportedDirectory))
     }
 
     private func startScanTask(_ request: ScanRequest) {
@@ -812,6 +829,7 @@ final class AppModel: ObservableObject {
             aligner: Self.endpointDraft(configuration.aligner),
             embedding: Self.endpointDraft(configuration.embedding),
             description: Self.endpointDraft(configuration.description),
+            descriptionConcurrency: configuration.descriptionConcurrency,
             pythonLauncherPath: configuration.localWorker?.pythonLauncherPath ?? "",
             modelRootPath: configuration.localWorker?.modelRootPath ?? ""
         )
@@ -1094,7 +1112,8 @@ final class AppModel: ObservableObject {
             aligner: endpoint(draft.aligner),
             embedding: endpoint(draft.embedding),
             description: endpoint(draft.description),
-            localWorker: worker
+            localWorker: worker,
+            descriptionConcurrency: draft.descriptionConcurrency
         )
     }
 
@@ -1493,6 +1512,18 @@ final class AppModel: ObservableObject {
             guard let database, let searchDatabase, let workRoot,
                   let previousConfiguration = configuration else { return }
             guard let sourceCache else { return }
+            if newConfiguration.descriptionConcurrency != previousConfiguration.descriptionConcurrency,
+               let runtime, let describeQueue, authenticationMigrationRoles.isEmpty,
+               runtime.matchesModelSettings(newConfiguration, credentials: newCredentials) {
+                // A scheduling-only edit must not cancel inference, reset a search,
+                // rebuild the worker, rewrite credentials or resume an idle queue.
+                try await ModelConfigurationStore.saveAsync(newConfiguration)
+                configuration = newConfiguration
+                await describeQueue.setConcurrency(newConfiguration.descriptionConcurrency)
+                isSettingsPresented = false
+                postTransientNotice("画面描述并发度已保存")
+                return
+            }
             if newConfiguration.description != previousConfiguration.description,
                modelTestState(for: .description).phase != .passed {
                 let signature = modelTestSignature(for: .description, draft: draft)
@@ -1520,10 +1551,12 @@ final class AppModel: ObservableObject {
                 }
             }
             try Task.checkCancellation()
+            // Updating a limit while idle must never start the user's queue.
+            let wasProcessing = segmentationTask != nil || indexTask != nil || describeTask != nil
             isBackgroundControlBarrierActive = true
             defer {
                 isBackgroundControlBarrierActive = false
-                startIndexing()
+                if wasProcessing { startIndexing() }
             }
             let interruptedMaintenance = maintenanceTask
             interruptedMaintenance?.cancel()
@@ -1874,6 +1907,13 @@ final class AppModel: ObservableObject {
                             try await database.applyScan(rootID: root.id, result: result)
                             isAuthoritative = result.isAuthoritativeComplete
                         case .refresh:
+                            if let directory = request.exportedDirectory {
+                                result = try await scanner.scanExport(directory: directory, in: access.url)
+                                try Task.checkCancellation()
+                                try await database.applyExportScan(rootID: root.id, result: result)
+                                isAuthoritative = false
+                                break
+                            }
                             // 轻量刷新：枚举 + 元数据分类，只探测新增或变化的文件。
                             let enumeration = try await scanner.enumerateRoot(rootURL: access.url)
                             let plan = try await database.planScanRefresh(
@@ -1943,8 +1983,8 @@ final class AppModel: ObservableObject {
 
     // MARK: 三车道调度
 
-    /// 三条车道只服务当前视频：内容分片完成后，证据链串行处理片段，
-    /// 描述可与证据链并行；当前视频全部完成前不会进入下一个视频。
+    /// 分片与证据链共享一份原片。已取得独立代表帧的任务
+    /// 可以继续推理，同时把原片槽位留给下一个视频。
 
     private func startSegmentationLane() {
         guard !isBackgroundControlBarrierActive,
@@ -2040,7 +2080,7 @@ final class AppModel: ObservableObject {
                 let livePending = (try? await describeQueue.progress())?.pending ?? 0
                 if livePending == 0 && !self.descriptionWakePending {
                     self.describeTask = nil
-                    self.isIndexing = self.segmentationTask != nil || self.indexTask != nil
+                    self.updateLaneActivity()
                     self.descriptionStatusMessage = "描述已处理到当前队尾"
                     return
                 }
@@ -2155,7 +2195,7 @@ final class AppModel: ObservableObject {
         refreshProcessingStatusThrottled()
     }
 
-    private func receive(_ event: IndexingEvent, generation: Int) {
+    private func receive(_ event: IndexingEvent, generation: Int) async {
         guard generation == evidenceEventGeneration, indexTask != nil else { return }
         indexingProgress = event.progress
         evidenceStatusMessage = "\(stageName(event.stage))：\(event.assetName) · 片段 \(event.segmentOrdinal + 1)"
@@ -2166,6 +2206,7 @@ final class AppModel: ObservableObject {
             recordSourceMaterialization(assetID: event.assetID)
             descriptionWakePending = true
             startDescriptionLane()
+            await describeQueue?.notifyNewEvidence()
         }
         refreshProcessingStatusThrottled()
     }
@@ -2173,7 +2214,13 @@ final class AppModel: ObservableObject {
     private func receiveDescribe(_ event: IndexingEvent, generation: Int) {
         guard generation == descriptionEventGeneration, describeTask != nil else { return }
         describeProgress = event.progress
-        descriptionStatusMessage = "\(stageName(event.stage))：\(event.assetName) · 片段 \(event.segmentOrdinal + 1)"
+        if event.stage == "source_released" {
+            startIndexing()
+            return
+        }
+        let limit = configuration?.descriptionConcurrency ?? 1
+        let slots = limit > 1 && event.progress.running > 0 ? " · \(event.progress.running) 路处理中" : ""
+        descriptionStatusMessage = "\(stageName(event.stage))\(slots)：\(event.assetName) · 片段 \(event.segmentOrdinal + 1)"
         scheduleDetailRefresh(matching: event.assetID)
         if event.stage == "described" {
             if let result = selectedResult, result.asset.id == event.assetID,
@@ -2281,7 +2328,7 @@ final class AppModel: ObservableObject {
                 if (summary?.failed ?? 0) > 0 { startDescriptionLane() }
             }
         }
-        isIndexing = segmentationTask != nil || indexTask != nil || describeTask != nil
+        updateLaneActivity()
     }
 
     private func finishDescriptionLane(
@@ -2379,7 +2426,41 @@ final class AppModel: ObservableObject {
             if evidenceWakePending { startEvidenceLane() }
             if descriptionWakePending { startDescriptionLane() }
         }
+        updateLaneActivity()
+    }
+
+    private func updateLaneActivity() {
+        let wasActive = isIndexing
         isIndexing = segmentationTask != nil || indexTask != nil || describeTask != nil
+        guard wasActive, !isIndexing else { return }
+        if let sourceCache {
+            // A paused queue can still have pending jobs and speculative
+            // prefetches. Only keep the durable job records across that pause.
+            Task { [weak self] in
+                do {
+                    try await sourceCache.removeAll(whileIdle: { [weak self] in
+                        await self?.isIndexing == false
+                    })
+                    self?.clearBackgroundWarning(id: "maintenance.source-cache")
+                } catch {
+                    self?.recordBackgroundWarning(id: "maintenance.source-cache",
+                        title: "本地媒体缓存尚未清理", detail: error.localizedDescription)
+                }
+            }
+        }
+        guard shouldTrimModels, let runtime else { return }
+        // The lane finishing a pause is itself cancelled. Recheck the runtime
+        // and queue on a new task after the last claim drains.
+        Task { [weak self] in
+            guard let self, self.runtime === runtime, self.shouldTrimModels, !self.isIndexing else { return }
+            await runtime.trimPausedModels()
+        }
+    }
+
+    private var shouldTrimModels: Bool {
+        isProcessingPaused || [segmentationProgress, indexingProgress, describeProgress].allSatisfy {
+            $0.pending == 0 && $0.running == 0
+        }
     }
 
     /// The local source is retained while any lane can still work on that
@@ -2395,7 +2476,8 @@ final class AppModel: ObservableObject {
                 try await !database.hasActiveProcessingWork(
                     assetID: assetID,
                     requiresEvidence: requiresEvidence,
-                    requiresDescriptions: requiresDescriptions
+                    requiresDescriptions: requiresDescriptions,
+                    sourceOnly: true
                 )
             }
             clearBackgroundWarning(id: "maintenance.source-cache")

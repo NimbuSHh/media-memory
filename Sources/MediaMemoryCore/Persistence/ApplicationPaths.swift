@@ -107,6 +107,15 @@ public enum ApplicationPaths {
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles]
         )
+        // Match the original Frames/<job>/<attempt>/ prefix, including nested
+        // paths. Keep the trailing slash so attempt 10 cannot retain attempt 1.
+        var referencedAttempts = Set<Substring>()
+        for path in referencedRelativePaths where path.hasPrefix("Frames/") {
+            let job = path.dropFirst("Frames/".count)
+            guard let separator = job.firstIndex(of: "/"),
+                  let end = job[job.index(after: separator)...].firstIndex(of: "/") else { continue }
+            referencedAttempts.insert(path[...end])
+        }
         for job in jobs where isJobIdentifier(job.lastPathComponent) {
             guard try isOrdinaryDirectory(job) else { continue }
             let attempts = try FileManager.default.contentsOfDirectory(
@@ -117,9 +126,7 @@ public enum ApplicationPaths {
             for attempt in attempts where Int(attempt.lastPathComponent) != nil {
                 guard try isOrdinaryDirectory(attempt) else { continue }
                 let relativeDirectory = "Frames/\(job.lastPathComponent)/\(attempt.lastPathComponent)/"
-                let isReferenced = referencedRelativePaths.contains {
-                    $0.hasPrefix(relativeDirectory)
-                }
+                let isReferenced = referencedAttempts.contains(relativeDirectory[...])
                 guard !isReferenced, !containsSymbolicLink(in: attempt) else { continue }
                 try FileManager.default.removeItem(at: attempt)
             }

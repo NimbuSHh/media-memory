@@ -36,20 +36,29 @@ public actor CullingStore {
     /// As with createBatch, only synchronizeAssets may refresh an already tracked source.
     public func appendAssets(batchID: String, assets: [MediaAssetRecord]) throws -> CullingBatch {
         try connection.inTransaction {
-            var record = try requiredBatch(batchID)
-            var seen = Set(record.assetIDs)
-            let additions = assets.filter { seen.insert($0.id).inserted }
-            guard !additions.isEmpty else { return try materialize(record) }
-
-            // A delayed import must not restore an old snapshot over a newer live projection.
-            for asset in additions where try assetRecord(asset.id) == nil { try putAsset(asset) }
-            record.assetIDs.append(contentsOf: additions.map(\.id))
-            record.updatedAt = Date()
-            record.completedAt = nil
-            record.completionSignature = nil
-            try putBatch(record)
-            return try materialize(record)
+            try materialize(appendMembers(batchID: batchID, assets: assets))
         }
+    }
+
+    /// The importer immediately refreshes the whole projection. Avoid building
+    /// an intermediate copy that the caller would discard.
+    package func appendImportedAssets(batchID: String, assets: [MediaAssetRecord]) throws {
+        try connection.inTransaction { _ = try appendMembers(batchID: batchID, assets: assets) }
+    }
+
+    private func appendMembers(batchID: String, assets: [MediaAssetRecord]) throws -> BatchRecord {
+        var record = try requiredBatch(batchID)
+        var seen = Set(record.assetIDs)
+        let additions = assets.filter { seen.insert($0.id).inserted }
+        guard !additions.isEmpty else { return record }
+        // A delayed import must not restore an old snapshot over a newer live projection.
+        for asset in additions where try assetRecord(asset.id) == nil { try putAsset(asset) }
+        record.assetIDs.append(contentsOf: additions.map(\.id))
+        record.updatedAt = Date()
+        record.completedAt = nil
+        record.completionSignature = nil
+        try putBatch(record)
+        return record
     }
 
     public func listBatches() throws -> [CullingBatch] {
@@ -84,13 +93,33 @@ public actor CullingStore {
     /// Absence preserves the last known fingerprint, so temporary unavailability does not revoke review.
     public func synchronizeAssets(_ assets: [MediaAssetRecord]) throws {
         try connection.inTransaction {
-            try connection.execute("UPDATE culling_asset SET available = 0")
+            // Work only on registered assets. A missing asset goes offline but
+            // retains its last snapshot, annotations and analysis epoch.
+            let online = try connection.prepare("SELECT id FROM culling_asset WHERE available <> 0")
+            var absent = Set<String>()
+            while try online.step() {
+                guard let id = online.text(at: 0) else { throw CullingStoreError.invalidDatabase }
+                absent.insert(id)
+            }
+            let lookup = try connection.prepare("SELECT payload, available FROM culling_asset WHERE id = ?")
             var changed = Set<String>()
             for asset in assets {
-                if let prior = try assetRecord(asset.id) {
-                    if prior.snapshot.fingerprint != asset.fingerprint { changed.insert(asset.id) }
+                absent.remove(asset.id)
+                try lookup.reset()
+                try lookup.bind(.text(asset.id), at: 1)
+                guard try lookup.step() else { continue }
+                let prior: CullingAssetSnapshot = try decode(lookup.blob(at: 0))
+                let available = lookup.integer(at: 1) != 0
+                if prior.fingerprint != asset.fingerprint { changed.insert(asset.id) }
+                if available != (asset.status == .ready && asset.isPlayable) || prior != CullingAssetSnapshot(asset) {
                     try putAsset(asset)
                 }
+            }
+            let offline = try connection.prepare("UPDATE culling_asset SET available = 0 WHERE id = ?")
+            for id in absent {
+                try offline.reset()
+                try offline.bind(.text(id), at: 1)
+                _ = try offline.step()
             }
             if !changed.isEmpty { try invalidateSelectionSources(changed) }
         }
@@ -477,7 +506,7 @@ public actor CullingStore {
         if report.learnedAesthetic != nil && report.scoringVersion != CullingScoring.learnedVersion {
             throw CullingStoreError.invalidAutomaticSuggestion("整体审美预测与评分版本不一致。")
         }
-        if let dimensions = report.dimensionScores {
+        if report.dimensionScores != nil {
             guard let score = try? CullingScoring.validatedScore(for: report), score == report.score else {
                 throw CullingStoreError.invalidAutomaticSuggestion("子分不合法，或总分与记录的评分规则不一致。")
             }
@@ -562,10 +591,36 @@ public actor CullingStore {
     func putBatch(_ batch: BatchRecord) throws { try write("culling_batch", id: batch.id, value: batch) }
 
     func materialize(_ record: BatchRecord) throws -> CullingBatch {
-        let items = try record.assetIDs.map { try item(assetID: $0, batchID: record.id) }
-        let currentSignature = try signature(items)
-        let complete = !items.isEmpty && items.allSatisfy(\.isReviewed)
-            && record.completionSignature == currentSignature
+        try materialize(record, onEpoch: { _, _ in })
+    }
+
+    func materialize(_ record: BatchRecord, onEpoch: (String, Int64) -> Void) throws -> CullingBatch {
+        // Keep the original membership order. The four primary-key lookups and
+        // analysis epoch come from the same row, with one prepare per batch.
+        let query = try connection.prepare("""
+            SELECT a.payload, a.available, n.payload, s.payload, r.payload, a.analysis_epoch
+            FROM culling_asset a
+            LEFT JOIN culling_annotation n ON n.id = a.id
+            LEFT JOIN culling_suggestion s ON s.id = a.id
+            LEFT JOIN culling_review r ON r.asset_id = a.id AND r.batch_id = ?
+            WHERE a.id = ?
+            """)
+        try query.bind(.text(record.id), at: 1)
+        let items = try record.assetIDs.map { id -> CullingItem in
+            try query.bind(.text(id), at: 2)
+            guard try query.step() else { throw CullingStoreError.missingAsset(id) }
+            let asset: CullingAssetSnapshot = try decode(query.blob(at: 0))
+            let annotation: CullingAnnotation? = try query.blob(at: 2).map { try decode($0) }
+            let suggestion: CullingSuggestion? = try query.blob(at: 3).map { try decode($0) }
+            let review: CullingReview? = try query.blob(at: 4).map { try decode($0) }
+            let available = query.integer(at: 1) != 0
+            onEpoch(id, query.integer(at: 5))
+            try query.reset()
+            return CullingItem(asset: asset, annotation: annotation ?? CullingAnnotation(), review: review ?? CullingReview(),
+                               suggestion: suggestion.map(CullingScoring.updatingLegacy), isAvailable: available)
+        }
+        let complete = try record.completionSignature != nil && !items.isEmpty && items.allSatisfy(\.isReviewed)
+            && record.completionSignature == signature(items)
         return CullingBatch(id: record.id, name: record.name, purpose: record.purpose,
                             createdAt: record.createdAt, updatedAt: record.updatedAt, view: record.view,
                             items: items, completedAt: complete ? record.completedAt : nil, isComplete: complete)

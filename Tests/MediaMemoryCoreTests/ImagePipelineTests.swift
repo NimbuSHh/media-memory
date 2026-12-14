@@ -305,6 +305,11 @@ final class ImagePipelineTests: XCTestCase {
             inputVersion: "image-v1"
         )
 
+        let db = try SQLiteConnection(url: temporary.url.appending(path: "test.sqlite"), readOnly: true)
+        let speech = try db.prepare("SELECT count(*) FROM derivation_run WHERE kind IN ('asr','alignment')")
+        XCTAssertTrue(try speech.step())
+        XCTAssertEqual(speech.integer(at: 0), 0, "静态图片不应记录不存在的语音推理")
+
         // 视频配方变化 + 图片配方不变 → 图片向量保持当前，不重新入队。
         try await database.reconcileIndexJobs(
             embeddingModelID: "embedding-model",
@@ -386,6 +391,64 @@ final class ImagePipelineTests: XCTestCase {
     }
 
     // MARK: 图片抽帧与描述身份
+
+    func testStaticImageHandoffAndEmbeddingOnlyRefreshVerifyAllBytes() async throws {
+        let fixture = try ReusableEmbeddingWorkerFixture()
+        let (directory, cleanup) = try makeImageDirectory()
+        defer { cleanup() }
+        let original = try writePNG(to: directory.appending(path: "photo.png"), width: 384, height: 256)
+        let database = try MediaDatabase(url: fixture.root.appending(path: "test.sqlite"))
+        let library = try await database.addLibraryRoot(path: directory.path, bookmark: Data([1]))
+        try await database.applyScan(rootID: library.id, result: MediaScanner().scan(rootURL: directory))
+        let assets = try await database.mediaAssets(rootID: library.id)
+        let asset = try XCTUnwrap(assets.first)
+        let cache = LocalSourceCache(workRoot: fixture.root, minimumFreeBytes: 0, availableCapacity: { _ in 100_000_000 })
+        let segmenter = ContentSegmenter(database: database, sourceCache: cache)
+        _ = try await segmenter.runUntilIdle()
+
+        func index(_ name: String) async throws -> SegmentFrameRecord {
+            let worker = fixture.configuration
+            try FileManager.default.createDirectory(
+                at: URL(fileURLWithPath: worker.modelRootPath).appending(path: name),
+                withIntermediateDirectories: true
+            )
+            let configuration = ModelConfiguration(
+                schemaVersion: 1, omlx: .init(baseURL: URL(string: "http://127.0.0.1:1/v1")!,
+                                            asrModelID: "asr", descriptionModelID: "description"),
+                worker: .init(forcedAlignerModelID: worker.forcedAlignerModelID, embeddingModelID: name,
+                              pythonLauncherPath: worker.pythonLauncherPath, modelRootPath: worker.modelRootPath)
+            )
+            let runtime = try ModelRuntime(configuration: configuration, apiKey: "", workRoot: fixture.root)
+            let indexer = SegmentIndexer(database: database, configuration: configuration, runtime: runtime,
+                                         sourceCache: cache, workRoot: fixture.root)
+            let result = try await indexer.runUntilIdle()
+            await runtime.stopDirectModels()
+            XCTAssertEqual(result, IndexRunSummary(succeeded: 1, failed: 0))
+            let segments = try await database.segments(assetID: asset.id)
+            let frames = try await database.segmentFrames(segmentID: XCTUnwrap(segments.first).id)
+            return try XCTUnwrap(frames.first)
+        }
+
+        let first = try await index("first")
+        if PipelineOptions.frames(for: .image) != .off {
+            let transfer = await cache.takeFrames([first], segmentID: first.segmentID, asset: asset,
+                                                   destination: fixture.root.appending(path: "transferred"))
+            let reference = try await FrameExtractor.extractImageAsset(
+                assetURL: original, destinationDirectory: fixture.root.appending(path: "reference")
+            )
+            let shared = try XCTUnwrap(transfer?.first)
+            XCTAssertEqual(reference.timeMS, shared.timeMS)
+            XCTAssertTrue(FileManager.default.contentsEqual(atPath: reference.imageURL.path, andPath: shared.imageURL.path))
+        }
+        let second = try await index("second")
+        if PipelineOptions.reuseRecognition(for: asset) {
+            XCTAssertEqual(second.relativePath, first.relativePath)
+        }
+        try Data("corrupted".utf8).write(to: fixture.root.appending(path: second.relativePath))
+        let third = try await index("third")
+        XCTAssertNotEqual(third.relativePath, second.relativePath)
+        XCTAssertNotNil(CGImageSourceCreateWithURL(fixture.root.appending(path: third.relativePath) as CFURL, nil))
+    }
 
     func testImageFrameExtractionProducesSingleNominalSample() async throws {
         let (directory, cleanup) = try makeImageDirectory()

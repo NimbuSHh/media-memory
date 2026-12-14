@@ -219,11 +219,17 @@ public actor SegmentIndexer {
                     }
                     continue
                 }
-                // 当前片段进入模型阶段时，只预读同一视频的下一个片段，
-                // 让本地提取与模型计算重叠，但不让后续视频抢跑。
-                await startPrefetch()
+                // Own the inputs even when cancellation happens before the source lease.
+                defer { try? FileManager.default.removeItem(at: inputs.runDirectory) }
                 do {
-                    try await sourceCache.withLocalURL(for: target.asset) { [self] _ in
+                    let gate = sourceCache.serialDescription
+                    try await PipelineTiming.measure("description_overlap_wait", id: target.segment.id) {
+                        try await gate.acquire()
+                    }
+                    await gate.release()
+                    try Task.checkCancellation()
+                    await startPrefetch()
+                    try await sourceCache.withMedia(for: target.asset) { [self] _ in
                         try await process(target, inputs: inputs, onEvent: onEvent)
                     }
                 } catch is CancellationError {
@@ -367,7 +373,7 @@ public actor SegmentIndexer {
         prefetchDirectory: URL? = nil
     ) async throws -> PreparedInputs {
         try Task.checkCancellation()
-        let sourceURL = try await sourceCache.localURL(for: target.asset)
+        let sourceURL = try await sourceCache.workingURL(for: target.asset)
         try await sourceCache.validateLocalURL(sourceURL, for: target.asset)
         let runDirectory = prefetchDirectory ?? workRoot
             .appending(path: "Runs", directoryHint: .isDirectory)
@@ -380,7 +386,7 @@ public actor SegmentIndexer {
         let directory = runDirectory.appending(path: "frames", directoryHint: .isDirectory)
         var frames: [FrameSample]?
         var reuse: EvidenceReuse?
-        if PipelineOptions.evidenceReuse,
+        if PipelineOptions.reuseRecognition(for: target.asset),
            let prior = try? await database.previousEvidence(target: target, configuration: configuration),
            let source = await sourceCache.verifiedDigest(for: target.asset, url: sourceURL) {
             let decoded = try await extractFrames(target: target, destination: directory)
@@ -446,10 +452,10 @@ public actor SegmentIndexer {
         destination: URL
     ) async throws -> URL {
         try await AsyncTimeout.run(for: .seconds(120), operationName: "提取片段音频") {
-            try await self.sourceCache.withLocalURL(for: target.asset) { sourceURL in
+            try await self.sourceCache.withMedia(for: target.asset) { input in
                 try await PipelineTiming.measure("audio_extract", id: target.segment.id) {
                     try await AudioSegmentExtractor.extractWAV(
-                        assetURL: sourceURL,
+                        input: input,
                         startMS: target.segment.startMS,
                         endMS: target.segment.endMS,
                         destinationURL: destination
@@ -464,18 +470,18 @@ public actor SegmentIndexer {
         destination: URL
     ) async throws -> [FrameSample] {
         try await AsyncTimeout.run(for: .seconds(120), operationName: "提取片段画面") {
-            try await self.sourceCache.withLocalURL(for: target.asset) { sourceURL in
+            try await self.sourceCache.withMedia(for: target.asset) { input in
                 try await PipelineTiming.measure("frame_extract", id: target.segment.id) {
                     switch target.asset.mediaKind {
                     case .image:
                         let sample = try await FrameExtractor.extractImageAsset(
-                            assetURL: sourceURL,
+                            assetURL: input.url,
                             destinationDirectory: destination
                         )
                         return [sample]
                     case .video:
                         return try await FrameExtractor.extract(
-                            assetURL: sourceURL,
+                            input: input,
                             startMS: target.segment.startMS,
                             endMS: target.segment.endMS,
                             destinationDirectory: destination
@@ -539,7 +545,6 @@ public actor SegmentIndexer {
         onEvent: EventHandler?
     ) async throws {
         try Task.checkCancellation()
-        defer { try? FileManager.default.removeItem(at: inputs.runDirectory) }
         let sourceURL = inputs.sourceURL
 
         var transcripts: [TranscriptSentenceDraft] = []
@@ -626,7 +631,7 @@ public actor SegmentIndexer {
             storedFrames = try await PipelineTiming.measure("frame_persist", id: target.segment.id) {
                 try persist(representatives: representatives, target: target)
             }
-            if PipelineOptions.evidenceReuse,
+            if PipelineOptions.reuseRecognition(for: target.asset),
                let source = await sourceCache.verifiedDigest(for: target.asset, url: sourceURL) {
                 digest = try? EvidenceReuse.digest(
                     source: source, segment: target.segment, frames: inputs.frames,
@@ -634,7 +639,7 @@ public actor SegmentIndexer {
                 )
             }
         }
-        if PipelineOptions.frames != .off, inputs.reuse == nil {
+        if PipelineOptions.frames(for: target.asset.mediaKind) != .off, inputs.reuse == nil {
             await sourceCache.offerFrames(representatives, stored: storedFrames,
                                           segmentID: target.segment.id, asset: target.asset)
         }

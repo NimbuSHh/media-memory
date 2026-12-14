@@ -5,6 +5,55 @@ import Foundation
 import XCTest
 
 final class CullingExporterTests: XCTestCase, @unchecked Sendable {
+    func testPublishedSelectionUsesOnlyVerifiedCardBlocksAndSurvivesRemoval() async throws {
+        let fixture = try ExportTestDirectory()
+        let bytes = Data(repeating: 0x34, count: 4_194_321)
+        let cache = LocalSourceCache(workRoot: fixture.url, minimumFreeBytes: 0, rangeReads: true)
+        for mode in ["attached", "changed", "removed", "replaced", "destinationChanged"] {
+            let input = try source(in: fixture, root: mode, relative: "clip.mp4", bytes: bytes, kind: .video)
+            let package = try await CullingExporter(sourceCache: cache).export(
+                sources: [input], to: fixture.output, batchName: mode)
+            let entry = try XCTUnwrap(readManifest(package).entries.first)
+            let output = package.appending(path: entry.outputRelativePath)
+            var expected = bytes
+            if mode == "removed" { try FileManager.default.removeItem(at: input.url) }
+            if mode == "replaced" { try bytes.write(to: input.url, options: .atomic) }
+            if mode == "changed" || mode == "destinationChanged" {
+                let file = mode == "changed" ? input.url : output
+                let handle = try FileHandle(forWritingTo: file)
+                try handle.seek(toOffset: 2_000_000)
+                try handle.write(contentsOf: Data([0x77]))
+                try handle.close()
+                if mode == "destinationChanged" { expected[2_000_000] = 0x77 }
+            }
+            let snap = try FileFingerprint.snapshot(for: output)
+            let asset = MediaAssetRecord(id: UUID().uuidString, rootID: "library",
+                relativePath: entry.outputRelativePath, standardizedPath: output.path,
+                fileSize: snap.fileSize, modificationDate: snap.modificationDate, durationMS: 10_000,
+                videoTrackCount: 1, audioTrackCount: 1, isPlayable: true,
+                fingerprint: try FileFingerprint.lightFingerprint(for: output, snapshot: snap),
+                status: .ready, errorMessage: nil, firstSeenAt: Date(), lastSeenAt: Date())
+            let reads = try await cache.withMedia(for: asset) { input in
+                let ranges = try XCTUnwrap(input.ranges)
+                try await ranges.complete()
+                return ranges.reads
+            }
+            let cached = try await cache.localURL(for: asset)
+            XCTAssertEqual(try Data(contentsOf: cached), expected, mode)
+            XCTAssertEqual(reads.source + reads.original, snap.fileSize)
+            switch mode {
+            case "attached": XCTAssertEqual(reads.source, 0)
+            case "changed":
+                XCTAssertGreaterThan(reads.original, 0)
+                XCTAssertGreaterThan(reads.source, 0)
+            default: XCTAssertEqual(reads.original, 0)
+            }
+            try await cache.removeAll()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: cached.path))
+            XCTAssertEqual(try Data(contentsOf: output), expected)
+        }
+    }
+
     func testFrozenSelectionExportsOriginalDecisionAndProvenance() async throws {
         let fixture = try ExportTestDirectory()
         let source = try source(in: fixture, root: "Frozen", relative: "a.jpg", bytes: Data("freeze-original".utf8), grade: 4)

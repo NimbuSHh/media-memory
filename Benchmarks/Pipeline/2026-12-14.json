@@ -1,0 +1,667 @@
+{
+  "date": "2026-12-14",
+  "scope": "Local isolated AppModel, 6 short videos, 1 description lane, debugger test build; no production database writes",
+  "limits": [
+    "Not randomized",
+    "No controlled cache temperature or whole-machine power measurement",
+    "Concurrent development and builds may affect timing",
+    "No non-empty OCR rows in the 6-video dataset"
+  ],
+  "worker": {
+    "old": [
+      {
+        "stage": "2",
+        "ms": 2393,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          4058.0,
+          2084.8,
+          4983.4
+        ]
+      },
+      {
+        "stage": "8",
+        "ms": 3565,
+        "result_sha256_prefix": "603c6d9925423c5f",
+        "active_cache_peak_MiB": [
+          4058.2,
+          5229.8,
+          5876.7
+        ]
+      },
+      {
+        "stage": "2",
+        "ms": 850,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          4058.1,
+          5229.9,
+          5876.7
+        ]
+      },
+      {
+        "stage": "2",
+        "ms": 726,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          4058.1,
+          5229.9,
+          5876.7
+        ]
+      },
+      {
+        "stage": "8",
+        "ms": 3506,
+        "result_sha256_prefix": "603c6d9925423c5f",
+        "active_cache_peak_MiB": [
+          4058.2,
+          5229.8,
+          5876.7
+        ]
+      },
+      {
+        "stage": "2",
+        "ms": 744,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          4058.1,
+          5230.1,
+          5876.7
+        ]
+      },
+      {
+        "stage": "0",
+        "ms": 186,
+        "result_sha256_prefix": "d4b25db94729a7e3",
+        "active_cache_peak_MiB": [
+          4058.1,
+          5249.4,
+          5876.7
+        ]
+      },
+      {
+        "stage": "0",
+        "ms": 14,
+        "result_sha256_prefix": "d4b25db94729a7e3",
+        "active_cache_peak_MiB": [
+          4058.1,
+          5249.5,
+          5876.7
+        ],
+        "vmmap_footprint": "9.9G"
+      },
+      {
+        "stage": "trim",
+        "ms": 93,
+        "result_sha256_prefix": "74234e98afe7498f",
+        "active_cache_peak_MiB": [
+          4058.1,
+          0.0,
+          5876.7
+        ],
+        "vmmap_footprint": "4.7G"
+      },
+      {
+        "stage": "align",
+        "ms": 403,
+        "result_sha256_prefix": "9595e6a711f29e57",
+        "active_cache_peak_MiB": [
+          5814.6,
+          0.7,
+          6740.0
+        ]
+      },
+      {
+        "stage": "2",
+        "ms": 762,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          5814.5,
+          2085.5,
+          6740.0
+        ],
+        "vmmap_footprint": "8.2G"
+      },
+      {
+        "stage": "cold",
+        "ms": 510,
+        "result_sha256_prefix": "ffd9af9edb2fd4fa",
+        "active_cache_peak_MiB": [
+          4058.2,
+          19.9,
+          6740.0
+        ]
+      }
+    ],
+    "2048": [
+      {
+        "stage": "2",
+        "ms": 2190,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          4058.0,
+          2049.8,
+          4983.4
+        ]
+      },
+      {
+        "stage": "8",
+        "ms": 3516,
+        "result_sha256_prefix": "603c6d9925423c5f",
+        "active_cache_peak_MiB": [
+          4058.2,
+          2068.4,
+          5876.6
+        ]
+      },
+      {
+        "stage": "2",
+        "ms": 751,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          4058.0,
+          2051.2,
+          5876.6
+        ]
+      },
+      {
+        "stage": "2",
+        "ms": 749,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          4058.0,
+          2050.5,
+          5876.6
+        ]
+      },
+      {
+        "stage": "8",
+        "ms": 3651,
+        "result_sha256_prefix": "603c6d9925423c5f",
+        "active_cache_peak_MiB": [
+          4058.2,
+          2092.4,
+          5876.6
+        ]
+      },
+      {
+        "stage": "2",
+        "ms": 778,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          4058.0,
+          2051.2,
+          5876.6
+        ]
+      },
+      {
+        "stage": "0",
+        "ms": 19,
+        "result_sha256_prefix": "ffd9af9edb2fd4fa",
+        "active_cache_peak_MiB": [
+          4058.0,
+          1851.0,
+          5876.6
+        ]
+      },
+      {
+        "stage": "0",
+        "ms": 15,
+        "result_sha256_prefix": "ffd9af9edb2fd4fa",
+        "active_cache_peak_MiB": [
+          4058.0,
+          1851.0,
+          5876.6
+        ],
+        "vmmap_footprint": "6.6G"
+      },
+      {
+        "stage": "trim",
+        "ms": 17,
+        "result_sha256_prefix": "74234e98afe7498f",
+        "active_cache_peak_MiB": [
+          4058.0,
+          0.0,
+          5876.6
+        ],
+        "vmmap_footprint": "4.9G"
+      },
+      {
+        "stage": "align",
+        "ms": 344,
+        "result_sha256_prefix": "9595e6a711f29e57",
+        "active_cache_peak_MiB": [
+          5814.5,
+          0.7,
+          6740.0
+        ]
+      },
+      {
+        "stage": "2",
+        "ms": 818,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          5814.5,
+          2050.4,
+          6740.0
+        ],
+        "vmmap_footprint": "8.2G"
+      },
+      {
+        "stage": "idle",
+        "ms": 88,
+        "result_sha256_prefix": "74234e98afe7498f",
+        "active_cache_peak_MiB": [
+          4058.2,
+          0.0,
+          6740.0
+        ],
+        "vmmap_footprint": "4.5G"
+      },
+      {
+        "stage": "warm",
+        "ms": 47,
+        "result_sha256_prefix": "ffd9af9edb2fd4fa",
+        "active_cache_peak_MiB": [
+          4058.2,
+          19.9,
+          6740.0
+        ]
+      },
+      {
+        "stage": "cold",
+        "ms": 529,
+        "result_sha256_prefix": "ffd9af9edb2fd4fa",
+        "active_cache_peak_MiB": [
+          4058.2,
+          19.9,
+          6740.0
+        ]
+      }
+    ],
+    "1024": [
+      {
+        "stage": "2",
+        "ms": 2269,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          4058.0,
+          1030.9,
+          4983.4
+        ]
+      },
+      {
+        "stage": "8",
+        "ms": 3493,
+        "result_sha256_prefix": "603c6d9925423c5f",
+        "active_cache_peak_MiB": [
+          4058.2,
+          1047.3,
+          5876.6
+        ]
+      },
+      {
+        "stage": "2",
+        "ms": 728,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          4058.0,
+          1025.4,
+          5876.6
+        ]
+      },
+      {
+        "stage": "2",
+        "ms": 731,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          4058.0,
+          1030.9,
+          5876.6
+        ]
+      },
+      {
+        "stage": "8",
+        "ms": 3503,
+        "result_sha256_prefix": "603c6d9925423c5f",
+        "active_cache_peak_MiB": [
+          4058.2,
+          1047.3,
+          5876.6
+        ]
+      },
+      {
+        "stage": "2",
+        "ms": 768,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          4058.0,
+          1024.9,
+          5876.6
+        ]
+      },
+      {
+        "stage": "0",
+        "ms": 17,
+        "result_sha256_prefix": "ffd9af9edb2fd4fa",
+        "active_cache_peak_MiB": [
+          4058.0,
+          1024.0,
+          5876.6
+        ]
+      },
+      {
+        "stage": "0",
+        "ms": 16,
+        "result_sha256_prefix": "ffd9af9edb2fd4fa",
+        "active_cache_peak_MiB": [
+          4058.0,
+          1024.0,
+          5876.6
+        ],
+        "vmmap_footprint": "5.8G"
+      },
+      {
+        "stage": "trim",
+        "ms": 3,
+        "result_sha256_prefix": "74234e98afe7498f",
+        "active_cache_peak_MiB": [
+          4058.0,
+          0.0,
+          5876.6
+        ],
+        "vmmap_footprint": "4.8G"
+      },
+      {
+        "stage": "align",
+        "ms": 294,
+        "result_sha256_prefix": "9595e6a711f29e57",
+        "active_cache_peak_MiB": [
+          5814.5,
+          0.7,
+          6740.0
+        ]
+      },
+      {
+        "stage": "2",
+        "ms": 774,
+        "result_sha256_prefix": "cb51a91ead597332",
+        "active_cache_peak_MiB": [
+          5814.5,
+          1030.9,
+          6740.0
+        ],
+        "vmmap_footprint": "7.4G"
+      },
+      {
+        "stage": "idle",
+        "ms": 46,
+        "result_sha256_prefix": "74234e98afe7498f",
+        "active_cache_peak_MiB": [
+          4058.2,
+          0.0,
+          6740.0
+        ],
+        "vmmap_footprint": "4.7G"
+      },
+      {
+        "stage": "warm",
+        "ms": 62,
+        "result_sha256_prefix": "ffd9af9edb2fd4fa",
+        "active_cache_peak_MiB": [
+          4058.2,
+          19.9,
+          6740.0
+        ]
+      },
+      {
+        "stage": "cold",
+        "ms": 451,
+        "result_sha256_prefix": "ffd9af9edb2fd4fa",
+        "active_cache_peak_MiB": [
+          4058.2,
+          19.9,
+          6740.0
+        ]
+      }
+    ]
+  },
+  "worker_scope": "Private MLX process, local test video, 1280x720. Integer stages are frame counts, 0 is a text query. trim on old was a manual MLX cache flush. warm follows idle, cold follows unload. Diagnostic performed before the additional RGB-cache eviction.",
+  "app": {
+    "appbase": {
+      "wall_s": 69.003510459,
+      "succeeded": 6,
+      "completion_offset_from_first_s": [
+        0.0,
+        7.8032,
+        18.7875,
+        26.4062,
+        43.6202,
+        53.805
+      ],
+      "stages_s": {
+        "source_copy": 9.651917,
+        "timeline": 3.11496,
+        "audio_extract": 0.041366,
+        "frame_extract": 3.323612,
+        "asr": 1.963779,
+        "alignment": 1.622791,
+        "ocr": 1.232241,
+        "embedding": 14.325904,
+        "description_frames": 2.775075,
+        "description_model": 35.939765
+      },
+      "overlap_with_description_s": {
+        "timeline": 0,
+        "frame_extract": 0,
+        "asr": 0,
+        "ocr": 0,
+        "embedding": 0,
+        "alignment": 0
+      },
+      "audio_equal": 0,
+      "audio_reused": 0,
+      "audio_mismatch": 0
+    },
+    "appverify": {
+      "wall_s": 62.147550834,
+      "succeeded": 6,
+      "completion_offset_from_first_s": [
+        0.0,
+        7.0327,
+        16.2215,
+        22.4748,
+        41.4379,
+        48.8118
+      ],
+      "stages_s": {
+        "source_copy": 9.482555,
+        "timeline": 3.177084,
+        "audio_extract": 0.037514,
+        "frame_extract": 3.342988,
+        "description_overlap_wait": 16.05463,
+        "asr": 0.884097,
+        "alignment": 1.394742,
+        "ocr": 1.134174,
+        "embedding": 12.234614,
+        "description_frames": 2.66776,
+        "description_model": 37.676677
+      },
+      "overlap_with_description_s": {
+        "timeline": 2.292683,
+        "frame_extract": 1.843553,
+        "asr": 0,
+        "ocr": 0,
+        "embedding": 0,
+        "alignment": 0
+      },
+      "audio_equal": 6,
+      "audio_reused": 0,
+      "audio_mismatch": 0
+    },
+    "traceold": {
+      "wall_s": 75.434862583,
+      "succeeded": 6,
+      "completion_offset_from_first_s": [
+        0.0,
+        7.7593,
+        19.1506,
+        27.2568,
+        50.1733,
+        60.0134
+      ],
+      "stages_s": {
+        "source_copy": 11.067857,
+        "timeline": 3.07696,
+        "audio_extract": 0.049419,
+        "frame_extract": 3.319787,
+        "asr": 1.377151,
+        "alignment": 1.55213,
+        "ocr": 1.074882,
+        "embedding": 14.031236,
+        "description_frames": 2.743232,
+        "description_model": 43.36512
+      },
+      "overlap_with_description_s": {
+        "timeline": 0,
+        "frame_extract": 0,
+        "asr": 0,
+        "ocr": 0,
+        "embedding": 0,
+        "alignment": 0
+      },
+      "audio_equal": 0,
+      "audio_reused": 0,
+      "audio_mismatch": 0
+    },
+    "tracenew": {
+      "wall_s": 65.696860208,
+      "succeeded": 6,
+      "completion_offset_from_first_s": [
+        0.0,
+        7.8824,
+        17.45,
+        24.0585,
+        43.4293,
+        51.6534
+      ],
+      "stages_s": {
+        "source_copy": 9.653784,
+        "timeline": 3.139177,
+        "frame_extract": 3.329757,
+        "description_overlap_wait": 18.155558,
+        "asr": 0.966359,
+        "alignment": 1.419517,
+        "ocr": 0.996218,
+        "embedding": 12.332116,
+        "description_frames": 2.614209,
+        "description_model": 41.492024
+      },
+      "overlap_with_description_s": {
+        "timeline": 2.292852,
+        "frame_extract": 2.235042,
+        "asr": 0,
+        "ocr": 0,
+        "embedding": 0,
+        "alignment": 0
+      },
+      "audio_equal": 0,
+      "audio_reused": 6,
+      "audio_mismatch": 0
+    }
+  },
+  "comparisons": {
+    "appbase-appverify": {
+      "different_items": {
+        "segments": [],
+        "transcript_segment": [],
+        "ocr_observation": [],
+        "segment_frame": [],
+        "segment_description": [
+          5
+        ],
+        "segment_embedding": [],
+        "evidence_fts": [
+          5
+        ]
+      },
+      "candidate_row_counts": {
+        "segments": 6,
+        "transcript_segment": 3,
+        "ocr_observation": 0,
+        "segment_frame": 28,
+        "segment_description": 6,
+        "segment_embedding": 6,
+        "evidence_fts": 42
+      }
+    },
+    "appbase-traceold": {
+      "different_items": {
+        "segments": [],
+        "transcript_segment": [],
+        "ocr_observation": [],
+        "segment_frame": [],
+        "segment_description": [
+          5
+        ],
+        "segment_embedding": [],
+        "evidence_fts": [
+          5
+        ]
+      },
+      "candidate_row_counts": {
+        "segments": 6,
+        "transcript_segment": 3,
+        "ocr_observation": 0,
+        "segment_frame": 28,
+        "segment_description": 6,
+        "segment_embedding": 6,
+        "evidence_fts": 42
+      }
+    },
+    "traceold-tracenew": {
+      "different_items": {
+        "segments": [],
+        "transcript_segment": [],
+        "ocr_observation": [],
+        "segment_frame": [],
+        "segment_description": [
+          5
+        ],
+        "segment_embedding": [],
+        "evidence_fts": [
+          5
+        ]
+      },
+      "candidate_row_counts": {
+        "segments": 6,
+        "transcript_segment": 3,
+        "ocr_observation": 0,
+        "segment_frame": 28,
+        "segment_description": 6,
+        "segment_embedding": 6,
+        "evidence_fts": 43
+      }
+    }
+  },
+  "canonical_request_comparison": {
+    "same_sha256": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "repair": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  }
+}

@@ -1,0 +1,548 @@
+{
+  "date": "2026-12-14",
+  "scope": "Independent empty SQLite and work directories. Selected NAS originals had no previous segmentation or derivation in the library. Time from file scan through committed searchable outputs. Query timings separate. No GUI, selection export, or model installation. No control over OS caches or concurrent server clients. Stages overlap. One run per arm.",
+  "queries": [
+    "人物",
+    "画面",
+    "白色",
+    "背景",
+    "文字",
+    "手",
+    "室内",
+    "天空",
+    "黑色",
+    "建筑",
+    "镜头",
+    "车辆",
+    "树木",
+    "人群",
+    "灯光",
+    "行走",
+    "穿着白色衣服",
+    "有人说话",
+    "室外的场景",
+    "街道上行驶的汽车"
+  ],
+  "new_clips": {
+    "duration_ms": [
+      1502,
+      3504,
+      6139,
+      16016
+    ],
+    "bytes": 494699934,
+    "standard": {
+      "source_count": 4,
+      "segments": 4,
+      "build_s": 88.2291,
+      "search_suite_s": 1.2316,
+      "calls_35B": 4,
+      "video_block_bytes": 319587742,
+      "worker_peak_bytes": 8003959768,
+      "stage_sum_s": {
+        "timeline": 23.24694,
+        "frame_extract": 6.97879,
+        "inputs_wait": 7.17815,
+        "asr": 1.16328,
+        "alignment": 1.67248,
+        "ocr": 0.92745,
+        "embedding": 11.00937,
+        "frame_persist": 0.03283,
+        "evidence_commit": 0.0043,
+        "description_frames": 1.57337,
+        "description_model": 34.00699,
+        "description_commit": 0.00365,
+        "audio_extract": 0.14361
+      },
+      "row_counts": {
+        "timeline_boundary_observation": 4,
+        "segment_frame": 20,
+        "transcript_segment": 7,
+        "ocr_observation": 0,
+        "segment_embedding": 4,
+        "segment_description": 4,
+        "evidence_fts": 39
+      },
+      "model_usage": [
+        {
+          "prompt_tokens": 2018,
+          "completion_tokens": 252,
+          "time_to_first_token": 1.54,
+          "generation_duration": 3.51,
+          "total_time": 5.06
+        },
+        {
+          "prompt_tokens": 3793,
+          "completion_tokens": 308,
+          "time_to_first_token": 2.96,
+          "generation_duration": 4.27,
+          "total_time": 7.23
+        },
+        {
+          "prompt_tokens": 5581,
+          "completion_tokens": 336,
+          "time_to_first_token": 4.75,
+          "generation_duration": 5.06,
+          "total_time": 9.81
+        },
+        {
+          "prompt_tokens": 7519,
+          "completion_tokens": 310,
+          "time_to_first_token": 7.14,
+          "generation_duration": 4.59,
+          "total_time": 11.72
+        }
+      ],
+      "scan_queue_prepare_s": 4.646636
+    },
+    "projection": {
+      "source_count": 4,
+      "segments": 4,
+      "build_s": 60.092,
+      "search_suite_s": 0.6674,
+      "calls_35B": 0,
+      "video_block_bytes": 319522206,
+      "worker_peak_bytes": 8003959768,
+      "stage_sum_s": {
+        "timeline": 22.14212,
+        "frame_extract": 5.19276,
+        "inputs_wait": 5.41388,
+        "asr": 2.93302,
+        "alignment": 4.70382,
+        "ocr": 1.07274,
+        "embedding": 17.21222,
+        "frame_persist": 0.04205,
+        "evidence_commit": 0.00563,
+        "audio_extract": 0.17266
+      },
+      "row_counts": {
+        "timeline_boundary_observation": 4,
+        "segment_frame": 20,
+        "transcript_segment": 7,
+        "ocr_observation": 0,
+        "segment_embedding": 4,
+        "segment_description": 4,
+        "evidence_fts": 62
+      },
+      "scan_queue_prepare_s": 4.260268
+    },
+    "projection_fit": {
+      "training_examples": 1941,
+      "width": 2048,
+      "labels": 140,
+      "lambda_ridge": 0.25,
+      "threshold": 0.5,
+      "weights_bytes": 1147440,
+      "excluded_pending_sources": 300,
+      "grouped_validation_n": 388,
+      "heldout_exact_label_sets": 1,
+      "heldout_tp": 4170,
+      "heldout_fp": 1259,
+      "heldout_fn": 2634,
+      "terms": [
+        "人物",
+        "画面",
+        "白色",
+        "背景",
+        "文字",
+        "手",
+        "室内",
+        "天空",
+        "黑色",
+        "建筑",
+        "镜头",
+        "车辆",
+        "树木",
+        "人群",
+        "灯光",
+        "行走",
+        "道路",
+        "路面",
+        "街道",
+        "墙面",
+        "窗户",
+        "玻璃",
+        "屏幕",
+        "红色",
+        "黄色",
+        "灰色",
+        "蓝色",
+        "绿色",
+        "橙色",
+        "粉色",
+        "金属",
+        "植物",
+        "草地",
+        "树叶",
+        "树枝",
+        "山",
+        "水面",
+        "远处",
+        "右侧",
+        "左侧",
+        "行人",
+        "电线",
+        "汽车",
+        "招牌",
+        "房屋",
+        "栏杆",
+        "白天",
+        "阳光",
+        "阴影",
+        "云层",
+        "蓝天",
+        "地面",
+        "桌面",
+        "地板",
+        "手机",
+        "眼镜",
+        "头发",
+        "帽子",
+        "背包",
+        "衣服",
+        "上衣",
+        "裤子",
+        "外套",
+        "背影",
+        "站立",
+        "坐在",
+        "停放",
+        "移动",
+        "转动",
+        "拍摄",
+        "道路两侧",
+        "车窗",
+        "窗外",
+        "桥梁",
+        "雪",
+        "山峰",
+        "反光",
+        "人影",
+        "建筑物",
+        "路灯",
+        "门口",
+        "花朵",
+        "石头",
+        "草坪",
+        "木质",
+        "绿色植物",
+        "玻璃窗",
+        "岸边",
+        "天空中",
+        "围栏",
+        "石板",
+        "台阶",
+        "太阳",
+        "标牌",
+        "室外",
+        "山脉",
+        "屋顶",
+        "鸟",
+        "道路上",
+        "窗帘",
+        "向前",
+        "车辆行驶",
+        "摩托车",
+        "玩具",
+        "食物",
+        "碗",
+        "相机",
+        "显示屏",
+        "标志",
+        "塑料",
+        "波浪",
+        "书",
+        "灯笼",
+        "手持",
+        "长发",
+        "短发",
+        "双手",
+        "窗框",
+        "房间",
+        "椅子",
+        "柱子",
+        "沙发",
+        "猫",
+        "动物",
+        "木板",
+        "广告牌",
+        "看向",
+        "镜头前",
+        "身体",
+        "轮廓",
+        "光线",
+        "远景",
+        "俯视",
+        "航拍",
+        "山坡",
+        "车内",
+        "近景",
+        "路边",
+        "石墙",
+        "指示牌"
+      ],
+      "fit_notes": "140 common terms selected from a fixed vocabulary with >=5 matches and >=5 negatives. Occurrence in summary or visible details. Centered multi-output ridge: W = X.T @ solve(X @ X.T + .25 I,Y), intercept ymean - xmean @ W. Validate by SHA256(fingerprint)[1] modulo 5 = 0 for the held-out source. Refit on the full eligible old library; no new source used in fitting. The test-only readout uses the vector only, emits positives as visible details, joins positives for its summary, and emits no uncertainty."
+    },
+    "compare": {
+      "identical": [
+        "segments",
+        "boundary observations",
+        "jpeg",
+        "frame times and hashes",
+        "embedding bytes",
+        "transcript and timing"
+      ],
+      "matched_description_count": 0,
+      "compared_visual_term_pairs": {
+        "common": 36,
+        "missing": 43,
+        "added": 15
+      },
+      "search": {
+        "literal": {
+          "queries": 20,
+          "nonempty": [
+            12,
+            9
+          ],
+          "same_rank_time_score_count": 12,
+          "same_top_1_including_empty": 14,
+          "same_order": 12,
+          "missing_segment_hits": 8,
+          "added_segment_hits": 4
+        },
+        "hybrid": {
+          "queries": 20,
+          "nonempty": [
+            20,
+            20
+          ],
+          "same_rank_time_score_count": 12,
+          "same_top_1_including_empty": 15,
+          "same_order": 13,
+          "missing_segment_hits": 0,
+          "added_segment_hits": 0
+        }
+      }
+    }
+  },
+  "new_video": {
+    "bytes": 445623097,
+    "ranges_ms": [
+      [
+        0,
+        15424
+      ],
+      [
+        15424,
+        30848
+      ]
+    ],
+    "standard": {
+      "source_count": 1,
+      "segments": 2,
+      "build_s": 43.0841,
+      "search_suite_s": 0.4483,
+      "calls_35B": 2,
+      "video_block_bytes": 445623097,
+      "worker_peak_bytes": 8003992880,
+      "stage_sum_s": {
+        "timeline": 1.01938,
+        "audio_extract": 0.07661,
+        "frame_extract": 1.32012,
+        "inputs_wait": 0.5791,
+        "asr": 1.39161,
+        "alignment": 2.19154,
+        "ocr": 1.08005,
+        "embedding": 10.40538,
+        "frame_persist": 0.03133,
+        "evidence_commit": 0.00288,
+        "description_frames": 0.67883,
+        "description_model": 24.82814,
+        "description_commit": 0.00123
+      },
+      "row_counts": {
+        "timeline_boundary_observation": 0,
+        "segment_frame": 16,
+        "transcript_segment": 2,
+        "ocr_observation": 0,
+        "segment_embedding": 2,
+        "segment_description": 2,
+        "evidence_fts": 17
+      },
+      "model_usage": [
+        {
+          "prompt_tokens": 7438,
+          "completion_tokens": 318,
+          "time_to_first_token": 9.85,
+          "generation_duration": 4.66,
+          "total_time": 14.51
+        },
+        {
+          "prompt_tokens": 7416,
+          "completion_tokens": 257,
+          "time_to_first_token": 6.0,
+          "generation_duration": 4.14,
+          "total_time": 10.14
+        }
+      ]
+    },
+    "keyed_schema": {
+      "source_count": 1,
+      "segments": 2,
+      "build_s": 37.6704,
+      "search_suite_s": 0.5252,
+      "calls_35B": 1,
+      "video_block_bytes": 445623097,
+      "worker_peak_bytes": 8003992936,
+      "stage_sum_s": {
+        "timeline": 1.03687,
+        "audio_extract": 0.06829,
+        "frame_extract": 1.28975,
+        "inputs_wait": 0.56244,
+        "asr": 1.6244,
+        "alignment": 1.5313,
+        "ocr": 0.9867,
+        "embedding": 8.79801,
+        "frame_persist": 0.0334,
+        "evidence_commit": 0.00278
+      },
+      "row_counts": {
+        "timeline_boundary_observation": 0,
+        "segment_frame": 16,
+        "transcript_segment": 2,
+        "ocr_observation": 0,
+        "segment_embedding": 2,
+        "segment_description": 2,
+        "evidence_fts": 17
+      },
+      "model_usage": [
+        {
+          "prompt_tokens": 14659,
+          "completion_tokens": 432,
+          "time_to_first_token": 6.97,
+          "generation_duration": 6.99,
+          "total_time": 13.96
+        }
+      ]
+    },
+    "compare": {
+      "identical": [
+        "segments",
+        "boundary observations",
+        "jpeg",
+        "frame times and hashes",
+        "16 model JPEGs and time labels"
+      ],
+      "transcript_equal": false,
+      "vector_equal": false,
+      "matched_description_count": 0,
+      "search": {
+        "literal": {
+          "queries": 20,
+          "nonempty": [
+            6,
+            4
+          ],
+          "same_rank_time_score_count": 15,
+          "same_top_1_including_empty": 16,
+          "same_order": 16,
+          "missing_segment_hits": 4,
+          "added_segment_hits": 2
+        },
+        "hybrid": {
+          "queries": 20,
+          "nonempty": [
+            20,
+            20
+          ],
+          "same_rank_time_score_count": 0,
+          "same_top_1_including_empty": 18,
+          "same_order": 18,
+          "missing_segment_hits": 2,
+          "added_segment_hits": 2
+        }
+      }
+    },
+    "paired_fixed_evidence": {
+      "scope": "description stage only, same original ASR, labels and all 16 JPEGs",
+      "matched_standard_repetitions": 2,
+      "matched_keyed_descriptions": 0,
+      "uncertainty_counts": [
+        6,
+        0
+      ],
+      "query_term_segment_pairs": {
+        "common": 4,
+        "missing": 5,
+        "added": 3
+      },
+      "service_time_s": {
+        "self0": 7.68,
+        "self1": 6.78,
+        "same": 13.21
+      }
+    }
+  },
+  "additional_controls": {
+    "durations_ms": [
+      2002,
+      4054
+    ],
+    "source_bytes": 128260766,
+    "scope": "Unmodified inference; each pair in two independent new databases. Hash comparison includes evidence text. Groups indexed from zero in query order.",
+    "pair1": {
+      "build_s": [
+        29.452309,
+        27.079647
+      ],
+      "different_groups": [
+        "boundary",
+        "description",
+        "evidence_fts",
+        "hybrid-1",
+        "hybrid-10",
+        "hybrid-2",
+        "hybrid-3",
+        "hybrid-7",
+        "literal-1",
+        "literal-10",
+        "literal-2",
+        "literal-3",
+        "literal-7"
+      ]
+    },
+    "pair2": {
+      "build_s": [
+        30.402927,
+        34.900258
+      ],
+      "total_description_http_attempts": 4,
+      "same_request_digests": true,
+      "different_groups": [
+        "description",
+        "evidence_fts",
+        "hybrid-0",
+        "hybrid-1",
+        "hybrid-10",
+        "hybrid-12",
+        "hybrid-2",
+        "hybrid-3",
+        "hybrid-5",
+        "hybrid-7",
+        "hybrid-8",
+        "hybrid-9",
+        "literal-0",
+        "literal-1",
+        "literal-10",
+        "literal-12",
+        "literal-2",
+        "literal-3",
+        "literal-5",
+        "literal-7",
+        "literal-8",
+        "literal-9"
+      ]
+    }
+  }
+}

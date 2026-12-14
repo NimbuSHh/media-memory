@@ -16,12 +16,13 @@ public struct CullingGroupingMutationReceipt: Codable, Equatable, Sendable {
 extension CullingStore {
     public func loadGroupingFeatures(assetIDs: [String], featureVersion: String = CullingGroupingFeature.currentVersion) throws -> [String: CullingGroupingFeature] {
         var result: [String: CullingGroupingFeature] = [:]
+        let versions = featureVersion == CullingGroupingFeature.currentVersion
+            ? [featureVersion, CullingGroupingFeature.legacyVersion] : [featureVersion]
+        let q = try connection.prepare("SELECT payload FROM culling_group_feature WHERE asset_id=? AND source_fingerprint=? AND feature_version=?")
         for id in Set(assetIDs) {
             guard let asset = try assetRecord(id) else { continue }
-            let versions = featureVersion == CullingGroupingFeature.currentVersion
-                ? [featureVersion, CullingGroupingFeature.legacyVersion] : [featureVersion]
             for version in versions {
-                let q = try connection.prepare("SELECT payload FROM culling_group_feature WHERE asset_id=? AND source_fingerprint=? AND feature_version=?")
+                try q.reset()
                 try q.bind(.text(id), at: 1); try q.bind(.text(asset.snapshot.fingerprint), at: 2); try q.bind(.text(version), at: 3)
                 if try q.step() { result[id] = try decode(q.blob(at: 0)); break }
             }
@@ -45,11 +46,13 @@ extension CullingStore {
         try q.bind(.text(batchID), at: 1)
         return try q.step() ? decode(q.blob(at: 0)) : nil
     }
-    public func saveGroupingSnapshot(batchID: String, snapshot: CullingGroupingSnapshot, expectedConstraintRevision: Int64) throws {
+    public func saveGroupingSnapshot(batchID: String, snapshot: CullingGroupingSnapshot, expectedConstraintRevision: Int64,
+                                     verifiedGroups: [CullingComparisonService.VerifiedGroup] = []) throws {
         try Task.checkCancellation()
         try connection.inTransaction {
             let batch = try requiredBatch(batchID)
-            guard try comparisonControl(batchID: batchID).constraintRevision == expectedConstraintRevision else { throw CullingSelectionError.staleConstraints }
+            let control = try comparisonControl(batchID: batchID)
+            guard control.constraintRevision == expectedConstraintRevision else { throw CullingSelectionError.staleConstraints }
             let members = snapshot.groups.flatMap(\.memberIDs)
             guard Set(members).count == members.count, Set(members) == Set(batch.assetIDs),
                   Set(snapshot.orderedAssetIDs).count == snapshot.orderedAssetIDs.count,
@@ -65,9 +68,10 @@ extension CullingStore {
             try q.bind(.text(batchID), at: 1); try q.bind(.blob(JSONEncoder().encode(snapshot)), at: 2); _ = try q.step()
             let clear = try connection.prepare("DELETE FROM culling_group_member WHERE batch_id=?")
             try clear.bind(.text(batchID), at: 1); _ = try clear.step()
+            let row = try connection.prepare("INSERT INTO culling_group_member(batch_id,asset_id,group_id) VALUES (?,?,?)")
             for group in snapshot.groups {
                 for id in group.memberIDs {
-                    let row = try connection.prepare("INSERT INTO culling_group_member(batch_id,asset_id,group_id) VALUES (?,?,?)")
+                    try row.reset()
                     try row.bind(.text(batchID), at: 1); try row.bind(.text(id), at: 2); try row.bind(.text(group.id), at: 3); _ = try row.step()
                 }
             }
@@ -75,13 +79,55 @@ extension CullingStore {
             let planned = CullingGrouping.comparisonScopes(in: snapshot, includingSuppressed: true)
             let scopes = Dictionary(planned.map { ($0.id, $0.sourceFingerprints) }, uniquingKeysWith: { first, _ in first })
             let revisions = Dictionary(planned.map { ($0.id, $0.revision) }, uniquingKeysWith: { first, _ in first })
-            for run in try loadComparisonRuns(batchID: batchID) where !run.foreground {
+            let current = try comparisonRuns(batchID: batchID, matching: .current)
+            for run in current where !run.foreground {
                 if scopes[run.scopeID] != run.sourceFingerprints || run.inputRevision != revisions[run.scopeID] {
-                    try invalidateComparisonRuns(batchID: batchID, sources: nil, status: .stale, reason: "scopeChanged", scopeID: run.scopeID)
+                    try invalidateComparisonRun(run, status: .stale, reason: "scopeChanged")
+                }
+            }
+            if previous == nil, !verifiedGroups.isEmpty, control.automaticSuggestionsEnabled {
+                let eligible = Dictionary(grouping: CullingGrouping.comparisonScopes(in: snapshot), by: \.id)
+                var occupied = Set(current.map(\.scopeID))
+                for group in verifiedGroups where eligible[group.scope.id] == [group.scope] {
+                    try Task.checkCancellation()
+                    guard group.original.batchID == batchID, group.original.constraintRevision == control.constraintRevision - 1,
+                          occupied.insert(group.scope.id).inserted else { continue }
+                    try retainFinishedGroup(group, batchID: batchID, control: control)
                 }
             }
             try invalidateSelectionState(batchID: batchID)
         }
+    }
+
+    // The edit invalidates all old generations immediately. Only the exact journal
+    // invalidated by that edit may be retained, atomically with its new group.
+    private func retainFinishedGroup(_ group: CullingComparisonService.VerifiedGroup, batchID: String,
+                                     control: CullingComparisonControl) throws {
+        let old = group.original
+        guard control.deferredScopeRevisions[old.scopeID] != old.inputRevision,
+              group.journal.verifyAlternatives == control.automaticAlternativesEnabled,
+              var stored = try comparisonRun(old.id), stored.status == .stale, stored.reason == "constraintsChanged",
+              stored.batchID == batchID, stored.scopeID == old.scopeID, stored.inputRevision == old.inputRevision,
+              stored.generation == old.generation + 1, stored.constraintRevision == old.constraintRevision,
+              stored.payload == old.payload, stored.analysisEpochs == old.analysisEpochs,
+              stored.sourceFingerprints == old.sourceFingerprints else { return }
+        for (id, fingerprint) in old.sourceFingerprints {
+            guard let asset = try assetRecord(id), asset.available, asset.snapshot.fingerprint == fingerprint,
+                  try analysisEpoch(assetID: id) == old.analysisEpochs[id] else { return }
+        }
+        var journal = group.journal
+        journal.generation = stored.generation
+        journal.constraintRevision = control.constraintRevision
+        for i in journal.replacementEdges.indices {
+            journal.replacementEdges[i].constraintRevision = control.constraintRevision
+        }
+        stored.constraintRevision = control.constraintRevision
+        stored.status = old.status
+        stored.reason = old.reason
+        stored.edges = journal.replacementEdges
+        stored.preferredIDs = old.preferredIDs
+        stored.payload = try JSONEncoder().encode(journal)
+        try putComparisonRun(stored)
     }
     public func loadFixedPartitions(batchID: String) throws -> CullingFixedPartitionState {
         let q = try connection.prepare("SELECT payload FROM culling_group WHERE batch_id=? AND kind='partition' ORDER BY group_id")

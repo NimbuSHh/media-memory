@@ -48,11 +48,26 @@ public enum AudioSegmentExtractor {
         endMS: Int64,
         destinationURL: URL
     ) async throws -> URL {
+        try await extractWAV(input: MediaInput(url: assetURL), startMS: startMS,
+                             endMS: endMS, destinationURL: destinationURL)
+    }
+
+    static func extractWAV(
+        input: MediaInput, startMS: Int64, endMS: Int64, destinationURL: URL
+    ) async throws -> URL {
+        try await input.decode { source in
+            try await extractWAV(asset: source.makeAsset(), startMS: startMS,
+                                 endMS: endMS, destinationURL: destinationURL)
+        }
+    }
+
+    private static func extractWAV(
+        asset: AVURLAsset, startMS: Int64, endMS: Int64, destinationURL: URL
+    ) async throws -> URL {
         try FileManager.default.createDirectory(
             at: destinationURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        let asset = AVURLAsset(url: assetURL)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         guard let track = tracks.first else {
             throw AudioExtractionError.missingAudioTrack
@@ -115,7 +130,7 @@ public enum AudioSegmentExtractor {
                     )
                 }
                 guard sampleCount > 0 else {
-                    throw AudioExtractionError.emptyAudio(assetURL.lastPathComponent)
+                    throw AudioExtractionError.emptyAudio(asset.url.lastPathComponent)
                 }
                 writerInput.markAsFinished()
                 await writer.finishWriting()
@@ -156,7 +171,7 @@ private final class AudioExtractionCancellationHandle: @unchecked Sendable {
 }
 
 /// 把静音检测读取的同一批 PCM 交给与独立提取相同的 WAV 编码器。
-/// 仅接受从零开始、连续、恰好覆盖整段的音频。写入背压或格式异常直接放弃交接。
+/// 只接收从零开始的连续 PCM。调用方必须使用独立提取的相同时段并确认已读至 EOF。
 final class WholeClipAudioWriter {
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
@@ -192,8 +207,10 @@ final class WholeClipAudioWriter {
         return true
     }
 
-    func finish() async -> Bool {
-        guard sampleCount == endSample, !Task.isCancelled else { return false }
+    func finish(readerStatus: AVAssetReader.Status) async -> Bool {
+        // AAC priming and resampling can leave fewer samples than duration ×
+        // sample rate. Never pad, truncate or infer EOF from a tolerance.
+        guard readerStatus == .completed, sampleCount > 0, !Task.isCancelled else { return false }
         input.markAsFinished()
         await writer.finishWriting()
         complete = writer.status == .completed && !Task.isCancelled

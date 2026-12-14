@@ -127,6 +127,30 @@ final class CullingJointWorkflowTests: XCTestCase {
         XCTAssertFalse(model.groupRecommendation(in: ["a", "b"]).isComplete)
     }
 
+    func testRunCacheIsLazyAndInvalidatesChangedPayloadsAndSupersededRuns() throws {
+        let model = model([item("a"), item("b")])
+        var original = try run(model)
+        var journal = try stored(original)
+        model.comparisonRuns = [journal]
+        XCTAssertTrue(model.decodedComparisonRuns.isEmpty)
+        XCTAssertEqual(model.comparisonRun(journal)?.primaryCandidates, original.primaryCandidates)
+        XCTAssertEqual(model.decodedComparisonRuns.count, 1)
+        journal.generation += 1
+        journal.status = .paused
+        model.comparisonRuns = [journal]
+        XCTAssertEqual(model.comparisonRun(journal)?.generation, journal.generation)
+        XCTAssertEqual(model.comparisonRun(journal)?.status, .paused)
+        original.primaryCandidates = ["b"]
+        journal.payload = try JSONEncoder().encode(original)
+        model.comparisonRuns = [journal]
+        XCTAssertTrue(model.decodedComparisonRuns.isEmpty)
+        XCTAssertEqual(model.comparisonRun(journal)?.primaryCandidates, ["b"])
+        journal.status = .stale
+        model.comparisonRuns = [journal]
+        XCTAssertTrue(model.decodedComparisonRuns.isEmpty)
+        XCTAssertNil(model.storedComparison(for: ["a", "b"]))
+    }
+
     func testStoredPausedStatusOverridesQueuedJournal() throws {
         let model = model([item("a"), item("b")])
         let run = try run(model)
@@ -309,6 +333,34 @@ final class CullingJointWorkflowTests: XCTestCase {
         try await model.enqueueAutomaticComparisons()
         runs = try await store.loadComparisonRuns(batchID: batch.id)
         XCTAssertEqual(runs.count, 2, "Refreshing must not create duplicate runs")
+        model.stop()
+        await model.comparisonPauseTask?.value
+    }
+
+    func testExplicitMultiScopeResumeKeepsOrderAndDoesNotRegisterDuplicates() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("joint-explicit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try CullingStore(url: root.appendingPathComponent("culling.sqlite"))
+        let ids = ["a", "b", "c", "d"]
+        let batch = try await store.createBatch(name: "fixture", assets: ids.map(asset))
+        let snapshot = CullingGroupingSnapshot(groups: [group(["a", "b"], id: "one"), group(["c", "d"], id: "two")],
+                                               orderedAssetIDs: ids)
+        try await store.saveGroupingSnapshot(batchID: batch.id, snapshot: snapshot, expectedConstraintRevision: 0)
+        let model = CullingViewModel(); model.store = store; model.batch = batch
+        let scopes = CullingGrouping.comparisonScopes(in: snapshot)
+        let scheduled = try await model.prepareComparisonAnalysis(scopes + scopes)
+        XCTAssertTrue(scheduled)
+        let journals = model.comparisonRuns
+        XCTAssertEqual(journals.map(\.scopeID), ["one", "two"])
+        let first = try XCTUnwrap(journals.first)
+        _ = try await store.pauseComparisonRun(runID: first.id)
+        let resumed = try await model.prepareComparisonAnalysis(scopes)
+        XCTAssertTrue(resumed)
+        let history = try await store.loadComparisonRuns(batchID: batch.id)
+        XCTAssertEqual(history.map(\.id), journals.map(\.id))
+        XCTAssertEqual(model.comparisonRuns, history)
+        XCTAssertTrue(history.allSatisfy { $0.status == .queued && $0.usedRequests == 0 && !$0.usesBatchBudget })
         model.stop()
         await model.comparisonPauseTask?.value
     }

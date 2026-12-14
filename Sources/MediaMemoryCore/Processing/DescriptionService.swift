@@ -32,6 +32,7 @@ public actor DescriptionService {
     private let database: MediaDatabase
     private let configuration: ModelConfiguration
     private let runtime: LocalModelRuntime
+    nonisolated let initialConcurrency: Int
     private let sourceCache: LocalSourceCache
     private let workRoot: URL
 
@@ -45,8 +46,19 @@ public actor DescriptionService {
         self.database = database
         self.configuration = configuration
         self.runtime = runtime
+        initialConcurrency = runtime.initialDescriptionConcurrency
         self.sourceCache = sourceCache
         self.workRoot = workRoot.standardizedFileURL
+    }
+
+    func setConcurrency(_ value: Int) async {
+        await runtime.setDescriptionConcurrency(value)
+    }
+
+    func canPrepareNextSource(after target: SegmentIndexTarget) async -> Bool {
+        guard await runtime.shouldPrefetchSource(),
+              let next = try? await database.nextSourceForPrefetch(after: target) else { return false }
+        return await sourceCache.canPrepareNextSource(next)
     }
 
     public var descriptionModelID: String { configuration.description.derivationID }
@@ -97,7 +109,10 @@ public actor DescriptionService {
     }
 
     /// 后台描述车道入口：描述写入与 job 完成在数据库中原子提交。
-    public func description(for target: SegmentIndexTarget) async throws -> CachedSegmentDescription {
+    public func description(
+        for target: SegmentIndexTarget,
+        onFramesReady: (@Sendable () async throws -> Void)? = nil
+    ) async throws -> CachedSegmentDescription {
         guard let expectedRevision = target.descriptionInputRevision else {
             throw MediaDatabaseDerivationError.descriptionInputChanged
         }
@@ -115,7 +130,7 @@ public actor DescriptionService {
             )
             return cached
         }
-        let value = try await generate(prepared, target: target)
+        let value = try await generate(prepared, target: target, onFramesReady: onFramesReady)
         try Task.checkCancellation()
         try await PipelineTiming.measure("description_commit", id: target.segment.id) {
             try await database.commitVerifiedDescription(
@@ -166,35 +181,34 @@ public actor DescriptionService {
     }
 
     private func generate(
-        _ input: PreparedDescriptionInput, target: SegmentIndexTarget? = nil
+        _ input: PreparedDescriptionInput, target: SegmentIndexTarget? = nil,
+        onFramesReady: (@Sendable () async throws -> Void)? = nil
     ) async throws -> VerifiedDescription {
         let kind = input.context.asset.mediaKind
         let directory = workRoot
             .appending(path: "DescriptionRuns", directoryHint: .isDirectory)
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let extracted: [FrameSample] = try await sourceCache.withLocalURL(for: input.context.asset) { [sourceCache] sourceURL in
-            let mode = PipelineOptions.frames
+        let timedImages: [TimedImageInput] = try await sourceCache.withMedia(for: input.context.asset) { [sourceCache] source in
+            let mode = PipelineOptions.frames(for: kind)
             let staged = mode == .verify ? directory.appending(path: "verify") : directory
             let shared = mode != .off ? await sourceCache.takeFrames(
                 input.frames, segmentID: input.context.segment.id, asset: input.context.asset, destination: staged
             ) : nil
             if let shared, mode == .reuse {
                 PipelineTiming.mark("frames_reused", id: input.context.segment.id)
-                return shared
+                return shared.map { TimedImageInput(timeMS: $0.timeMS, url: $0.imageURL) }
             }
-            let original: [FrameSample] = try await PipelineTiming.measure("description_frames", id: input.context.segment.id) {
+            let original: [TimedImageInput] = try await PipelineTiming.measure("description_frames", id: input.context.segment.id) {
                 switch kind {
                 case .image:
-                    return [
-                        try await FrameExtractor.extractImageAsset(
-                            assetURL: sourceURL,
-                            destinationDirectory: directory
-                        )
-                    ]
+                    let image = try await FrameExtractor.extractImageAsset(
+                        assetURL: source.url, destinationDirectory: directory
+                    )
+                    return [TimedImageInput(timeMS: image.timeMS, url: image.imageURL)]
                 case .video:
-                    return try await FrameExtractor.extractAtTimes(
-                        assetURL: sourceURL,
+                    return try await FrameExtractor.descriptionImages(
+                        input: source,
                         timesMS: input.frames.map(\.timeMS),
                         destinationDirectory: directory
                     )
@@ -203,7 +217,7 @@ public actor DescriptionService {
             if let shared {
                 let equal = shared.count == original.count && zip(shared, original).allSatisfy { previous, current in
                     previous.timeMS == current.timeMS && FileManager.default.contentsEqual(
-                        atPath: previous.imageURL.path, andPath: current.imageURL.path
+                        atPath: previous.imageURL.path, andPath: current.url.path
                     )
                 }
                 PipelineTiming.mark(equal ? "frames_equal" : "frames_mismatch", id: input.context.segment.id)
@@ -213,12 +227,13 @@ public actor DescriptionService {
             return original
         }
         try Task.checkCancellation()
-        if PipelineOptions.sourcePrefetch, let target,
+        // Only the private DescriptionRuns directory is needed from here on.
+        // Never transfer ownership while the original is still leased.
+        if let onFramesReady {
+            try await onFramesReady()
+        } else if let target, await runtime.shouldPrefetchSource(),
            let next = try? await database.nextSourceForPrefetch(after: target) {
             await sourceCache.stageNextSource(after: target.asset, next: next)
-        }
-        let timedImages = extracted.map {
-            TimedImageInput(timeMS: $0.timeMS, url: $0.imageURL)
         }
         // 图片没有时间轴：证据不带时间区间标签。
         let evidenceText: String
@@ -234,8 +249,10 @@ public actor DescriptionService {
                 return "[\(label) \(Self.format(evidence.startMS))–\(Self.format(evidence.endMS))] \(evidence.text)"
             }.joined(separator: "\n")
         }
-        let verify = target != nil && PipelineOptions.evidenceReuse
-        let candidate = verify ? try await database.descriptionReuseCandidate(
+        let verify = target != nil && PipelineOptions.reuseGeneration
+        let verifyLocal = target != nil && PipelineOptions.verifyLocalDescriptions
+            && configuration.description.endpointURL?.isLoopbackHost == true
+        let candidate = (verify || verifyLocal) ? try await database.descriptionReuseCandidate(
             segmentID: input.context.segment.id,
             fingerprint: input.context.asset.fingerprint,
             modelID: configuration.description.derivationID,
@@ -248,7 +265,7 @@ public actor DescriptionService {
                 evidenceText: evidenceText.isEmpty
                     ? (kind == .image ? "没有识别到 OCR 文本。" : "没有识别到 ASR 或 OCR 文本。")
                     : evidenceText,
-                candidate: candidate, verify: verify
+                candidate: candidate, verify: verify, verifyLocal: verifyLocal
             )
         }
         if result.reusedRunID != nil { PipelineTiming.mark("description_reused", id: input.context.segment.id) }

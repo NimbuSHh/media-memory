@@ -418,6 +418,34 @@ final class CullingComparisonTests: XCTestCase, @unchecked Sendable {
             purpose: "", endpoint: endpoint, apiKey: ""))
     }
 
+    func testNewPairsRequestOneRelationAndResumeLegacyBallotsWithOriginalPrompt() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let inputs = try syntheticInputs(directory: directory)
+        for legacy in [false, true] {
+            let endpoint = modelEndpoint(legacy ? "legacy-pair" : "new-pair")
+            let service = CullingComparisonService(endpoint: endpoint, apiKey: "", session: session())
+            var run = try CullingComparisonRun(scopeRevision: "test", memberIDs: inputs.map { $0.asset.id },
+                sourceFingerprints: Dictionary(uniqueKeysWithValues: inputs.map { ($0.asset.id, $0.asset.fingerprint) }))
+            let old = CullingComparisonDigest.of([CullingComparisonRun.version, "test", run.scopeRevision,
+                CullingComparisonDigest.of(run.sourceFingerprints), try XCTUnwrap(endpoint.endpointURL).absoluteString,
+                endpoint.modelID, "fixture", CullingComparisonService.systemPrompt, CullingComparisonService.responseInstructions,
+                CullingComparisonService.anchorInstruction, CullingAutoAnalyzer.jointAssessmentInstructions,
+                "temperature=0;joint-tokens-v1"])
+            if legacy { run.contextRevision = old }
+            run = try await service.advance(run: run, inputs: inputs, purpose: "fixture", willDispatch: { _ in })
+            XCTAssertEqual(run.contextRevision == old, legacy)
+            let saved = try JSONDecoder().decode(CullingComparisonRun.self, from: JSONEncoder().encode(run))
+            let resumed = try await service.advance(run: saved, inputs: inputs, purpose: "fixture", willDispatch: { _ in })
+            XCTAssertEqual(resumed.status, .completed)
+            XCTAssertEqual(resumed.records.count, 2)
+            XCTAssertEqual(resumed.contextRevision, run.contextRevision)
+            let changed = try await service.advance(run: saved, inputs: inputs, purpose: "changed", willDispatch: { _ in XCTFail() })
+            XCTAssertEqual(changed.status, .stale)
+        }
+    }
+
     func testZeroCallReuseStillChecksSourcesAndConfigurationBeforeCompleting() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -535,6 +563,71 @@ final class CullingComparisonTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(next.status, .failed)
         let dispatched = await observer.runs
         XCTAssertEqual(dispatched.count, 1)
+    }
+
+    func testPartitionEditKeepsOnlyVerifiedFinishedGroupsAndNeverRechargesVotes() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let inputs = try syntheticInputs(directory: directory)
+        let store = try CullingStore(url: directory.appendingPathComponent("culling.sqlite"))
+        let (batchID, initial) = try await storedRun(store: store, inputs: inputs)
+        var firstRun = initial
+        firstRun.verifyAlternatives = true
+        let service = CullingComparisonService(endpoint: modelEndpoint("valid"), apiKey: "", session: session())
+        let first = try await advanceAndCommit(firstRun, store: store, service: service, inputs: inputs)
+        let second = try await advanceAndCommit(first, store: store, service: service, inputs: inputs)
+        let before = try await store.loadSelectionSnapshot(batchID: batchID)
+        let old = try XCTUnwrap(before.runs.first)
+        let snapshot = CullingGroupingSnapshot(groups: [
+            .init(id: second.scopeID, memberIDs: second.memberIDs, sourceFingerprints: second.sourceFingerprints,
+                  signature: second.scopeRevision)
+        ], orderedAssetIDs: second.memberIDs)
+        let scope = try XCTUnwrap(CullingGrouping.comparisonScopes(in: snapshot).first)
+        let changedPurpose = try await service.verifyUnchangedGroup(old, scope: scope, purpose: "other", inputs: inputs)
+        XCTAssertNil(changedPurpose)
+        var reordered = scope
+        reordered.memberIDs.reverse()
+        let wrongOrder = try await service.verifyUnchangedGroup(old, scope: reordered, purpose: "synthetic", inputs: inputs.reversed())
+        XCTAssertNil(wrongOrder)
+        let edit = try await store.saveFixedPartitions(batchID: batchID, partitions: [], expectedRevision: 0)
+        let pending = try await store.loadSelectionSnapshot(batchID: batchID)
+        XCTAssertTrue(pending.runs.isEmpty)
+        XCTAssertTrue(pending.selection.evaluation.replacementByID.isEmpty)
+        let result = try await service.verifyUnchangedGroup(old, scope: scope, purpose: "synthetic", inputs: inputs)
+        let proof = try XCTUnwrap(result)
+        try await store.saveGroupingSnapshot(batchID: batchID, snapshot: snapshot,
+            expectedConstraintRevision: edit.revision, verifiedGroups: [proof])
+        let after = try await store.loadSelectionSnapshot(batchID: batchID)
+        let saved = try XCTUnwrap(after.runs.first)
+        XCTAssertEqual(saved.id, old.id)
+        XCTAssertEqual(saved.generation, old.generation + 1)
+        XCTAssertEqual(saved.constraintRevision, edit.revision)
+        XCTAssertEqual(saved.edges.map(\.constraintRevision), [edit.revision])
+        XCTAssertEqual(after.selection.evaluation.replacementByID, ["1": "0"])
+        XCTAssertEqual(after.selection.control.usedRequests, before.selection.control.usedRequests)
+        XCTAssertEqual(after.selection.control.activeSeconds, before.selection.control.activeSeconds)
+        XCTAssertEqual(try JSONDecoder().decode(CullingComparisonRun.self, from: saved.payload).records, second.records)
+        do {
+            _ = try await commit(second, store: store, lastRequestID: second.lastRequestID)
+            XCTFail("A late callback from the previous partition generation must fail")
+        } catch CullingSelectionError.staleRun { }
+
+        let next = try await store.undoGrouping(edit)
+        let again = try await service.verifyUnchangedGroup(saved, scope: scope, purpose: "synthetic", inputs: inputs)
+        let nextProof = try XCTUnwrap(again)
+        _ = try await store.resetAutomaticAnalysis(batchID: batchID, targets: [
+            .init(assetID: inputs[0].asset.id, sourceFingerprint: inputs[0].asset.fingerprint, expectedAnnotationRevision: 0)
+        ])
+        try await store.saveGroupingSnapshot(batchID: batchID, snapshot: snapshot,
+            expectedConstraintRevision: next.revision, verifiedGroups: [proof, nextProof])
+        let reset = try await store.loadSelectionSnapshot(batchID: batchID)
+        XCTAssertTrue(reset.runs.isEmpty, "A user reset wins even if verification already finished")
+        var bytes = try Data(contentsOf: inputs[1].url)
+        bytes.append(0)
+        try bytes.write(to: inputs[1].url)
+        let changed = try await service.verifyUnchangedGroup(saved, scope: scope, purpose: "synthetic", inputs: inputs)
+        XCTAssertNil(changed)
     }
 
     func testStoredComparisonCommitsRealServiceVotesBeforeAutomaticReplacement() async throws {
@@ -786,10 +879,15 @@ private final class ComparisonURLProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
         var content = "{\"broken\":"
-        if request.url?.lastPathComponent == "valid", let body = Self.body(request),
+        if let path = request.url?.lastPathComponent, ["valid", "legacy-pair", "new-pair"].contains(path),
+           let body = Self.body(request),
            let root = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
            let messages = root["messages"] as? [[String: Any]],
            let parts = messages.last?["content"] as? [[String: Any]] {
+            if path != "valid" {
+                let prompt = parts.first?["text"] as? String
+                XCTAssertEqual(prompt?.contains("relations恰好一条"), path == "new-pair")
+            }
             let labels = parts.compactMap { $0["text"] as? String }.filter { $0.hasPrefix("证据图") }
             let refs = ["p1", "p2"].compactMap { id -> CullingComparisonEvidenceReference? in
                 guard let index = labels.firstIndex(where: { $0.contains("ID=\(id)；") }) else { return nil }

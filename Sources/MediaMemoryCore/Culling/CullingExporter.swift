@@ -48,7 +48,11 @@ public enum CullingExportError: Error, LocalizedError, Sendable {
 public actor CullingExporter {
     private let gate = AsyncOperationGate()
 
-    public init() {}
+    private let sourceCache: LocalSourceCache?
+
+    public init(sourceCache: LocalSourceCache? = nil) {
+        self.sourceCache = sourceCache
+    }
 
     /// Returns only a fully copied and verified package. Any failure or a
     /// cancellation before the final rename removes this run's staging folder.
@@ -57,8 +61,9 @@ public actor CullingExporter {
     public func export(sources: [CullingExportSource], to destination: URL,
                        batchName: String, snapshot: CullingExportSnapshotMetadata? = nil) async throws -> URL {
         try await gate.acquire(priority: .foreground)
-        let worker = Task.detached(priority: .utility) {
-            try await Self.createPackage(sources: sources, destination: destination, batchName: batchName, snapshot: snapshot)
+        let worker = Task.detached(priority: .utility) { [sourceCache] in
+            try await Self.createPackage(sources: sources, destination: destination, batchName: batchName, snapshot: snapshot,
+                                         sourceCache: sourceCache)
         }
         do {
             let result = try await withTaskCancellationHandler {
@@ -85,7 +90,8 @@ public actor CullingExporter {
     }
 
     private nonisolated static func createPackage(sources: [CullingExportSource], destination: URL,
-                                                   batchName: String, snapshot: CullingExportSnapshotMetadata?) async throws -> URL {
+                                                   batchName: String, snapshot: CullingExportSnapshotMetadata?,
+                                                   sourceCache: LocalSourceCache?) async throws -> URL {
         try Task.checkCancellation()
         guard !sources.isEmpty else { throw CullingExportError.emptySelection }
         guard destination.isFileURL,
@@ -97,6 +103,10 @@ public actor CullingExporter {
         do {
             let inspector = CullingMediaInspector.shared
             var entries: [CullingExportManifestEntry] = []
+            var hints = [String: ExportReadHint]()
+            // 8 MiB of hashes covers 16 GiB of selected video. Beyond that
+            // budget ordinary NAS reads remain available.
+            var remainingBlocks = RangeMediaSource.exportBlockLimit
             for planned in plan {
                 try Task.checkCancellation()
                 let source = planned.source
@@ -113,7 +123,20 @@ public actor CullingExporter {
                     // Re-read the complete source after copying. Sampled index
                     // fingerprints cannot establish byte-for-byte copy equality.
                     let sourceDigest = try digestFile(source.url)
-                    let copyDigest = try digestFile(output)
+                    try FileManager.default.setAttributes([.modificationDate: before.modificationDate],
+                                                          ofItemAtPath: output.path)
+                    // Only a local, already-authorized input can save NAS traffic.
+                    let canHandoff = sourceCache != nil && hints.count < 8192 &&
+                        (try? source.url.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == true
+                    let originalVersion = canHandoff ? try? SourceVersion(source.url) : nil
+                    let version = originalVersion != nil ? try? SourceVersion(output) : nil
+                    let blockSize = Int64(RangeMediaSource.blockSize)
+                    let recordBlocks = version != nil && asset.mediaKind == .video &&
+                        output.pathExtension.lowercased() == "mp4" &&
+                        RangeMediaSource.eligibleSizes.contains(before.fileSize) &&
+                        before.fileSize <= Int64(remainingBlocks) * blockSize
+                    let checked = try checkFile(output, recordBlocks: recordBlocks)
+                    let copyDigest = checked.digest
                     guard streamed == sourceDigest, sourceDigest == copyDigest,
                           sourceDigest.byteCount == before.fileSize else {
                         throw CullingExportError.checksumMismatch(source.url.path)
@@ -123,8 +146,12 @@ public actor CullingExporter {
                     }
                     _ = try await inspector.verifySource(asset: asset, url: source.url)
                     try Task.checkCancellation()
-                    try FileManager.default.setAttributes([.modificationDate: before.modificationDate],
-                                                          ofItemAtPath: output.path)
+                    if let originalVersion, let version, (try? SourceVersion(output)) == version {
+                        hints[planned.outputRelativePath] = ExportReadHint(original: source.url,
+                            originalVersion: originalVersion, destination: version,
+                            sha256: copyDigest.sha256, blocks: checked.blocks)
+                        remainingBlocks -= checked.blocks.count
+                    }
                     entries.append(CullingExportManifestEntry(
                         assetID: source.item.id, rootID: asset.rootID, sourcePath: source.url.path,
                         sourceRelativePath: asset.relativePath, outputRelativePath: planned.outputRelativePath,
@@ -155,7 +182,15 @@ public actor CullingExporter {
             try Task.checkCancellation()
             // Commit point: after an exclusive rename, the complete package is
             // owned by the user and must not be removed for late cancellation.
-            return try publish(staging: staging, destination: destination, batchName: batchName)
+            let package = try publish(staging: staging, destination: destination, batchName: batchName)
+            if let sourceCache {
+                var published = [String: ExportReadHint]()
+                for (relativePath, hint) in hints {
+                    published[package.appendingPathComponent(relativePath).standardizedFileURL.path] = hint
+                }
+                await sourceCache.acceptExport(published)
+            }
+            return package
         } catch {
             let failure = error
             do { try FileManager.default.removeItem(at: staging) }
@@ -255,18 +290,38 @@ public actor CullingExporter {
     }
 
     private nonisolated static func digestFile(_ url: URL) throws -> Digest {
+        try checkFile(url, recordBlocks: false).digest
+    }
+
+    private nonisolated static func checkFile(
+        _ url: URL, recordBlocks: Bool
+    ) throws -> (digest: Digest, blocks: [SHA256.Digest]) {
         let input = try readOnlyRegularFile(url)
         defer { try? input.close() }
+        var blocks = [SHA256.Digest]()
+        var aligned = recordBlocks
         var hasher = SHA256()
         var byteCount: Int64 = 0
         while true {
             try Task.checkCancellation()
             guard let bytes = try input.read(upToCount: 1_024 * 1_024), !bytes.isEmpty else { break }
             hasher.update(data: bytes)
+            if aligned {
+                let size = RangeMediaSource.blockSize
+                // A short non-final read invalidates only the optional hint.
+                if byteCount % Int64(size) != 0 || blocks.count + (bytes.count + size - 1) / size > RangeMediaSource.exportBlockLimit {
+                    aligned = false
+                    blocks.removeAll()
+                } else {
+                    for offset in stride(from: 0, to: bytes.count, by: size) {
+                        blocks.append(SHA256.hash(data: bytes[offset..<min(bytes.count, offset + size)]))
+                    }
+                }
+            }
             byteCount += Int64(bytes.count)
         }
         try Task.checkCancellation()
-        return Digest(byteCount: byteCount, sha256: hasher.finalize().map { String(format: "%02x", $0) }.joined())
+        return (Digest(byteCount: byteCount, sha256: hasher.finalize().map { String(format: "%02x", $0) }.joined()), blocks)
     }
 
     /// Directory-relative operations keep every output ancestor within our

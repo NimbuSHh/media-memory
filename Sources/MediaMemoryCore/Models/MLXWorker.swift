@@ -176,6 +176,21 @@ public actor MLXWorker {
         shutdownProcess(terminate: true)
     }
 
+    func trimIfRunning(releaseAligner: Bool) async {
+        guard process?.isRunning == true, pendingResponse == nil else { return }
+        let operation = releaseAligner ? "idle" : "trim"
+        do {
+            let result: StatusResult = try await send(
+                StatusRequest(operation: operation), cancellationBehavior: .preserveProcess,
+                startWorker: false, timeout: .seconds(5)
+            )
+            guard result.status == "trimmed" else { throw MLXWorkerError.invalidResponse }
+            PipelineTiming.mark("worker_\(operation)", id: "model")
+        } catch {
+            PipelineTiming.mark("worker_trim_failed", id: "model")
+        }
+    }
+
     private func modelURL(for modelID: String) throws -> URL {
         let url = modelRoot.appending(path: modelID, directoryHint: .isDirectory)
             .standardizedFileURL
@@ -237,10 +252,15 @@ public actor MLXWorker {
 
     private func send<Request: Encodable, Result: Decodable>(
         _ request: Request,
-        cancellationBehavior: MLXWorkerCancellationBehavior = .terminateProcess
+        cancellationBehavior: MLXWorkerCancellationBehavior = .terminateProcess,
+        startWorker: Bool = true, timeout: Duration? = nil
     ) async throws -> Result {
         try Task.checkCancellation()
-        try startIfNeeded()
+        if startWorker {
+            try startIfNeeded()
+        } else {
+            guard process?.isRunning == true else { throw MLXWorkerError.terminated }
+        }
         guard inputHandle != nil, outputHandle != nil else {
             throw MLXWorkerError.terminated
         }
@@ -248,7 +268,7 @@ public actor MLXWorker {
         payload.append(0x0A)
         let responseData = try await exchange(
             payload,
-            cancellationBehavior: cancellationBehavior
+            cancellationBehavior: cancellationBehavior, timeout: timeout ?? operationTimeout
         )
         try Task.checkCancellation()
         let response: WorkerEnvelope<Result>
@@ -260,6 +280,12 @@ public actor MLXWorker {
         guard response.ok else {
             throw MLXWorkerError.operationFailed(response.error ?? "未知错误")
         }
+        if PipelineTiming.enabled, let memory = response.memory {
+            let frames = (request as? EmbedRequest)?.imagePaths.count ?? 0
+            let sizes = memory.sizes?.joined(separator: ",") ?? ""
+            let line = "worker_memory frames=\(frames) active=\(memory.active) cache=\(memory.cache) peak=\(memory.peak) sizes=\(sizes)\n"
+            try? FileHandle.standardError.write(contentsOf: Data(line.utf8))
+        }
         guard let result = response.result else {
             throw MLXWorkerError.invalidResponse
         }
@@ -268,7 +294,7 @@ public actor MLXWorker {
 
     private func exchange(
         _ payload: Data,
-        cancellationBehavior: MLXWorkerCancellationBehavior
+        cancellationBehavior: MLXWorkerCancellationBehavior, timeout: Duration
     ) async throws -> Data {
         let requestID = UUID()
         return try await withTaskCancellationHandler {
@@ -277,7 +303,6 @@ public actor MLXWorker {
                     continuation.resume(throwing: MLXWorkerError.busy)
                     return
                 }
-                let timeout = operationTimeout
                 let timeoutTask = Task { [weak self] in
                     do {
                         try await Task.sleep(for: timeout)
@@ -415,6 +440,12 @@ private struct WorkerEnvelope<Result: Decodable>: Decodable {
     let ok: Bool
     let result: Result?
     let error: String?
+    let memory: WorkerMemory?
+}
+
+private struct WorkerMemory: Decodable {
+    let active, cache, peak: Int
+    let sizes: [String]?
 }
 
 private struct StatusRequest: Encodable { let operation: String }

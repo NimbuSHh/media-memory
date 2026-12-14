@@ -19,8 +19,16 @@ struct CullingGroupRecommendation {
 
 extension CullingViewModel {
     func comparisonRun(_ stored: CullingStoredComparisonRun) -> CullingComparisonRun? {
-        guard var run = decodedComparisonRuns[stored.id]
-            ?? (try? JSONDecoder().decode(CullingComparisonRun.self, from: stored.payload)) else { return nil }
+        var run: CullingComparisonRun
+        if let cached = decodedComparisonRuns[stored.id], cached.payload == stored.payload {
+            run = cached.run
+        } else {
+            guard let value = try? JSONDecoder().decode(CullingComparisonRun.self, from: stored.payload) else { return nil }
+            run = value
+            if stored.status != .stale, comparisonRuns.contains(where: { $0.id == stored.id && $0.payload == stored.payload }) {
+                decodedComparisonRuns[stored.id] = (stored.payload, value)
+            }
+        }
         run.status = CullingComparisonStatus(rawValue: stored.status.rawValue) ?? .failed
         run.generation = stored.generation; run.reason = stored.reason ?? run.reason
         run.usedRequests = stored.usedRequests; run.budget = stored.requestLimit
@@ -44,8 +52,11 @@ extension CullingViewModel {
             previewIDs: Array(fallback.prefix(2).map(\.id)))
         summary.analysisActionTitle = "AI 分析这组"
         if summary.previewIDs.isEmpty { summary.previewIDs = Array(ids.prefix(2)) }
+        let membersByID = Set(ids)
         guard let snapshot = groupingSnapshot,
-              let group = snapshot.groups.first(where: { Set($0.memberIDs) == Set(ids) }) else { return summary }
+              let group = snapshot.groups.first(where: {
+                  $0.memberIDs.count == membersByID.count && membersByID.isSubset(of: $0.memberIDs)
+              }) else { return summary }
         let scopes = CullingGrouping.comparisonScopes(for: group, constraintRevision: snapshot.constraintRevision)
         summary.totalScopes = max(1, scopes.count)
         let stored = scopes.compactMap { scope in

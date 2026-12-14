@@ -91,6 +91,19 @@ final class TimelineFeatureExtractorTests: XCTestCase {
             asset: asset, track: track, configuration: .init(), audio: clipped, durationMS: 3_999
         )
         XCTAssertFalse(FileManager.default.fileExists(atPath: clipped.path))
+
+        // A video track may end after its audio. Preserve every decoded
+        // sample, including the exact WAV header, without fabricating silence.
+        let longer = folder.url.appending(path: "longer.wav")
+        let longerReference = folder.url.appending(path: "longer-reference.wav")
+        let all = try await TimelineFeatureExtractor.extractSilenceCandidates(
+            asset: asset, track: track, configuration: .init(), audio: longer, durationMS: 4_001
+        )
+        _ = try await AudioSegmentExtractor.extractWAV(
+            assetURL: source, startMS: 0, endMS: 4_001, destinationURL: longerReference
+        )
+        XCTAssertEqual(all, baseline)
+        XCTAssertEqual(try Data(contentsOf: longer), try Data(contentsOf: longerReference))
     }
 
     func testExtractsSilenceEndFromDecodedAudioEnergy() async throws {

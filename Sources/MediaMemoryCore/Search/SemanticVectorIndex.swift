@@ -6,36 +6,48 @@ import Foundation
 /// （见 model-service-api.md），HTTP 服务返回未归一化向量时排序才不会
 /// 被向量长度带偏。
 struct SemanticVectorIndex: Sendable {
-    let segmentIDs: [String]
-    let dimension: Int
-    private let matrix: [Float]
+    private(set) var segmentIDs: [String] = []
+    private(set) var dimension = 0
+    private var matrix: [Float] = []
 
     init(records: [StoredEmbedding]) {
-        let expectedDimension = records.first?.values.count ?? 0
-        dimension = expectedDimension
-        var ids: [String] = []
-        var rows: [[Float]] = []
-        rows.reserveCapacity(records.count)
-        for record in records {
-            guard !record.values.isEmpty, record.values.count == expectedDimension else {
-                continue
-            }
-            guard let unit = Self.unitNorm(record.values) else {
-                continue
-            }
-            ids.append(record.segmentID)
-            rows.append(unit)
-        }
-        segmentIDs = ids
-        matrix = rows.flatMap { $0 }
+        self.init(dimension: records.first?.values.count ?? 0, capacity: records.count)
+        for record in records { append(record) }
     }
 
-    func ranked(query: [Float]) -> [(segmentID: String, score: Double)] {
+    init(dimension: Int, capacity: Int) {
+        self.dimension = dimension
+        segmentIDs.reserveCapacity(capacity)
+        // Preallocate for normal models. Do not trust the first row in a
+        // mixed or damaged database enough to allocate an unbounded matrix.
+        if dimension > 0, capacity <= (64 * 1024 * 1024) / dimension {
+            matrix.reserveCapacity(capacity * dimension)
+        }
+    }
+
+    mutating func append(_ record: StoredEmbedding) {
+        guard dimension > 0, record.values.count == dimension,
+              let norm = Self.norm(record.values) else { return }
+        segmentIDs.append(record.segmentID)
+        for value in record.values { matrix.append(value / norm) }
+    }
+
+    func ranked(query: [Float], limit: Int? = nil) -> [(segmentID: String, score: Double)] {
+        let count = min(limit ?? segmentIDs.count, segmentIDs.count)
         guard dimension > 0,
               query.count == dimension,
-              !segmentIDs.isEmpty,
-              let unitQuery = Self.unitNorm(query) else { return [] }
-        var scores = [Float](repeating: 0, count: segmentIDs.count)
+              count > 0,
+              let norm = Self.norm(query) else { return [] }
+        let unitQuery = query.map { $0 / norm }
+        typealias Match = (segmentID: String, score: Double)
+        func precedes(_ lhs: Match, _ rhs: Match) -> Bool {
+            lhs.score == rhs.score ? lhs.segmentID < rhs.segmentID : lhs.score > rhs.score
+        }
+        // Every row still uses the original dot product and tie-break. After
+        // pruning, only a candidate ahead of the last retained row can enter.
+        var best: [Match] = []
+        best.reserveCapacity(min(count * 2, segmentIDs.count))
+        var cutoff: Match?
         matrix.withUnsafeBufferPointer { matrixBuffer in
             unitQuery.withUnsafeBufferPointer { queryBuffer in
                 guard let matrixBase = matrixBuffer.baseAddress else { return }
@@ -44,25 +56,30 @@ struct SemanticVectorIndex: Sendable {
                         start: matrixBase.advanced(by: row * dimension),
                         count: dimension
                     )
-                    scores[row] = vDSP.dot(vector, queryBuffer)
+                    let score = vDSP.dot(vector, queryBuffer)
+                    let match: Match = (segmentIDs[row], Double(min(1, max(-1, score))))
+                    if let cutoff, !precedes(match, cutoff) { continue }
+                    best.append(match)
+                    if best.count == count * 2 {
+                        best.sort(by: precedes)
+                        best.removeLast(count)
+                        cutoff = best.last
+                    }
                 }
             }
         }
-        return zip(segmentIDs, scores)
-            .map { ($0.0, Double(min(1, max(-1, $0.1)))) }
-            .sorted { lhs, rhs in
-                if lhs.1 == rhs.1 { return lhs.0 < rhs.0 }
-                return lhs.1 > rhs.1
-            }
+        best.sort(by: precedes)
+        if best.count > count { best.removeLast(best.count - count) }
+        return best
     }
 
-    private static func unitNorm(_ values: [Float]) -> [Float]? {
+    private static func norm(_ values: [Float]) -> Float? {
         var squaredNorm: Float = 0
         for value in values {
             squaredNorm += value * value
         }
         let norm = squaredNorm.squareRoot()
         guard norm.isFinite, norm > 0 else { return nil }
-        return values.map { $0 / norm }
+        return norm
     }
 }

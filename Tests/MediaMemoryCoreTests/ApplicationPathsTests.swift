@@ -3,6 +3,20 @@ import Foundation
 import XCTest
 
 final class ApplicationPathsTests: XCTestCase {
+    func testNestedReferenceKeepsOnlyTheExactAttempt() throws {
+        let temporary = try PathsTemporaryDirectory()
+        let id = String(repeating: "a", count: 32)
+        let root = temporary.url.appending(path: "Frames/\(id)")
+        for number in ["1", "10"] {
+            try FileManager.default.createDirectory(at: root.appending(path: "\(number)/sub"), withIntermediateDirectories: true)
+        }
+        try ApplicationPaths.cleanupUnreferencedFrames(
+            in: temporary.url, referencedRelativePaths: ["Frames/\(id)/10/sub/frame.jpg"]
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appending(path: "10/sub").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appending(path: "1").path))
+    }
+
     func testCleanupOnlyRemovesValidatedAppOwnedRunAndFrameDirectories() throws {
         let temporary = try PathsTemporaryDirectory()
         let work = temporary.url.appending(path: "Work", directoryHint: .isDirectory)

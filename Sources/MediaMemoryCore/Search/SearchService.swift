@@ -251,21 +251,15 @@ public actor SearchService {
         candidateLimit: Int
     ) async throws -> [String: Double] {
         try Task.checkCancellation()
-        let revision = try await database.embeddingIndexRevision(
+        if let updated = try await database.updatedVectorIndex(
             modelID: configuration.embedding.derivationID,
-            inputVersions: inputVersions
-        )
-        if revision != cachedRevision {
-            let stored = try await database.storedEmbeddings(
-                modelID: configuration.embedding.derivationID,
-                inputVersions: inputVersions
-            )
-            vectorIndex = SemanticVectorIndex(records: stored)
-            cachedRevision = revision
+            inputVersions: inputVersions, cachedRevision: cachedRevision
+        ) {
+            vectorIndex = updated.index
+            cachedRevision = updated.revision
         }
-        let candidates = vectorIndex.ranked(query: queryVector.values)
+        let candidates = vectorIndex.ranked(query: queryVector.values, limit: candidateLimit)
             .filter { $0.score > 0 }
-            .prefix(candidateLimit)
         return Dictionary(uniqueKeysWithValues: candidates.map { ($0.segmentID, $0.score) })
     }
 }

@@ -83,11 +83,26 @@ public enum FrameExtractor {
         endMS: Int64,
         destinationDirectory: URL
     ) async throws -> [FrameSample] {
+        try await extract(input: MediaInput(url: assetURL), startMS: startMS,
+                          endMS: endMS, destinationDirectory: destinationDirectory)
+    }
+
+    static func extract(
+        input: MediaInput, startMS: Int64, endMS: Int64, destinationDirectory: URL
+    ) async throws -> [FrameSample] {
+        try await input.decode { source in
+            try await extract(asset: source.makeAsset(), startMS: startMS,
+                              endMS: endMS, destinationDirectory: destinationDirectory)
+        }
+    }
+
+    private static func extract(
+        asset: AVURLAsset, startMS: Int64, endMS: Int64, destinationDirectory: URL
+    ) async throws -> [FrameSample] {
         try FileManager.default.createDirectory(
             at: destinationDirectory,
             withIntermediateDirectories: true
         )
-        let asset = AVURLAsset(url: assetURL)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 1_280, height: 1_280)
@@ -137,11 +152,37 @@ public enum FrameExtractor {
         timesMS: [Int64],
         destinationDirectory: URL
     ) async throws -> [FrameSample] {
+        try await extractAtTimes(asset: AVURLAsset(url: assetURL), timesMS: timesMS, destinationDirectory: destinationDirectory) {
+            FrameSample(timeMS: $0, imageURL: $1, perceptualHash: perceptualHash($2))
+        }
+    }
+
+    // Description frames already have a durable selection. They need a time
+    // and a JPEG, never a second perceptual comparison.
+    static func descriptionImages(
+        assetURL: URL, timesMS: [Int64], destinationDirectory: URL
+    ) async throws -> [TimedImageInput] {
+        try await descriptionImages(input: MediaInput(url: assetURL), timesMS: timesMS, destinationDirectory: destinationDirectory)
+    }
+
+    static func descriptionImages(
+        input: MediaInput, timesMS: [Int64], destinationDirectory: URL
+    ) async throws -> [TimedImageInput] {
+        try await input.decode { source in
+            try await extractAtTimes(asset: source.makeAsset(), timesMS: timesMS, destinationDirectory: destinationDirectory) {
+                time, url, _ in TimedImageInput(timeMS: time, url: url)
+            }
+        }
+    }
+
+    private static func extractAtTimes<Result: Sendable>(
+        asset: AVURLAsset, timesMS: [Int64], destinationDirectory: URL,
+        makeResult: @Sendable (Int64, URL, CGImage) -> Result
+    ) async throws -> [Result] {
         try FileManager.default.createDirectory(
             at: destinationDirectory,
             withIntermediateDirectories: true
         )
-        let asset = AVURLAsset(url: assetURL)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 1_280, height: 1_280)
@@ -149,7 +190,7 @@ public enum FrameExtractor {
         generator.requestedTimeToleranceAfter = CMTime(value: 100, timescale: 1_000)
 
         return try await withTaskCancellationHandler {
-            var frames: [FrameSample] = []
+            var frames: [Result] = []
             for (index, requestedMS) in timesMS.enumerated() {
                 try Task.checkCancellation()
                 let (image, actualTime) = try await generator.image(
@@ -159,13 +200,7 @@ public enum FrameExtractor {
                 let filename = String(format: "%02d-%012lld.jpg", index, actualMS)
                 let imageURL = destinationDirectory.appending(path: filename)
                 try writeJPEG(image, to: imageURL)
-                frames.append(
-                    FrameSample(
-                        timeMS: actualMS,
-                        imageURL: imageURL,
-                        perceptualHash: perceptualHash(image)
-                    )
-                )
+                frames.append(makeResult(actualMS, imageURL, image))
             }
             return frames
         } onCancel: {

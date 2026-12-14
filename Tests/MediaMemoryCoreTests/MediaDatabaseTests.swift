@@ -1515,7 +1515,7 @@ final class MediaDatabaseTests: XCTestCase {
         )
         let desc = try unwrapTarget(try await database.claimNextDescribeJob())
         let inference = VerifiedDescription(value: .init(summary: "原始画面", visibleDetails: [], uncertainty: []),
-                                            requestDigest: "proof", reusedRunID: nil)
+                                            requestDigest: "proof", reusedRunID: nil, proof: "local-response")
         func commitDescription(_ target: SegmentIndexTarget, _ value: VerifiedDescription) async throws {
             try await database.commitVerifiedDescription(
                 claim: target.job.claimToken, segmentID: target.segment.id, sourceFingerprint: target.asset.fingerprint,
@@ -1553,11 +1553,19 @@ final class MediaDatabaseTests: XCTestCase {
             segmentID: next.segment.id, fingerprint: next.asset.fingerprint, modelID: "vision", promptVersion: "prompt"
         )
         let candidate = try XCTUnwrap(previous)
+        XCTAssertEqual(candidate.proof, "local-response")
         do {
-            try await commitDescription(second, .init(value: candidate.value, requestDigest: "bad", reusedRunID: candidate.runID))
+            try await commitDescription(second, .init(value: candidate.value, requestDigest: candidate.digest,
+                                                       reusedRunID: candidate.runID, proof: "changed"))
+            XCTFail("旧记录已变化时不能沿用复用证明")
+        } catch MediaDatabaseDerivationError.descriptionInputChanged {}
+        do {
+            try await commitDescription(second, .init(value: candidate.value, requestDigest: "bad",
+                                                       reusedRunID: candidate.runID, proof: candidate.proof))
             XCTFail("修改后的请求不得绑定旧描述")
         } catch MediaDatabaseDerivationError.descriptionInputChanged {}
-        try await commitDescription(second, .init(value: candidate.value, requestDigest: candidate.digest, reusedRunID: candidate.runID))
+        try await commitDescription(second, .init(value: candidate.value, requestDigest: candidate.digest,
+                                                   reusedRunID: candidate.runID, proof: candidate.proof))
         try await database.reconcileDescribeJobs()
         let progress = try await database.describeProgress()
         XCTAssertEqual(progress.pending, 0)

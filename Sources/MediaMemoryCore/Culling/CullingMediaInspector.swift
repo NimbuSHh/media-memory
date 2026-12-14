@@ -203,9 +203,11 @@ public actor CullingMediaInspector {
     }
 
     public func verifySource(asset: MediaAssetRecord, url: URL) async throws -> CullingSourceToken {
-        try await perform(name: "原片核对", timeout: .seconds(12)) {
-            let snapshot = try Self.beginRead(asset: asset, url: url)
-            return try Self.finishRead(asset: asset, url: url, snapshot: snapshot)
+        try await PipelineTiming.measure("culling_verify", id: PipelineTiming.cullingID) {
+            try await perform(name: "原片核对", timeout: .seconds(12)) {
+                let snapshot = try Self.beginRead(asset: asset, url: url)
+                return try Self.finishRead(asset: asset, url: url, snapshot: snapshot)
+            }
         }
     }
 
@@ -263,13 +265,15 @@ public actor CullingMediaInspector {
     }
 
     public func learnedAesthetic(asset: MediaAssetRecord, url: URL) async throws -> CullingLearnedAesthetic? {
-        try await perform(name: "整体审美预测", timeout: .seconds(35), priority: .background) {
-            let snapshot = try Self.beginRead(asset: asset, url: url)
-            let prediction: CullingLearnedAesthetic?
-            do { prediction = try CullingLearnedScoring.predict(url: url) }
-            catch { try Task.checkCancellation(); prediction = nil }
-            _ = try Self.finishRead(asset: asset, url: url, snapshot: snapshot)
-            return prediction
+        try await PipelineTiming.measure("culling_calibration", id: PipelineTiming.cullingID) {
+            try await perform(name: "整体审美预测", timeout: .seconds(35), priority: .background) {
+                let snapshot = try Self.beginRead(asset: asset, url: url)
+                let prediction: CullingLearnedAesthetic?
+                do { prediction = try CullingLearnedScoring.predict(url: url) }
+                catch { try Task.checkCancellation(); prediction = nil }
+                _ = try Self.finishRead(asset: asset, url: url, snapshot: snapshot)
+                return prediction
+            }
         }
     }
 
@@ -478,7 +482,7 @@ public actor CullingMediaInspector {
         try Task.checkCancellation()
         let key = evidenceCacheOrder.last { evidenceCache[$0]?.evidence.overview === evidence.overview }
         if let key, let jpeg = evidenceCache[key]?.comparisonJPEG {
-            PipelineTiming.mark("comparison_jpeg_hit", id: "photo")
+            PipelineTiming.mark("comparison_jpeg_hit", id: PipelineTiming.cullingID)
             return jpeg
         }
         let jpeg = try CullingComparisonService.encode(evidence.overview, maximumDimension: 768)
@@ -634,18 +638,46 @@ public actor CullingMediaInspector {
 
     public func videoThumbnail(asset: MediaAssetRecord, url: URL, timeMS: Int64,
                                maximumPixelSize: Int = 1_280) async throws -> CullingVideoThumbnail {
+        try await videoThumbnail(asset: asset, url: url, timeMS: timeMS, maximumPixelSize: maximumPixelSize, generator: nil)
+    }
+
+    // Keep only the decoder between requests. Each frame has its own timeout,
+    // cancellation, priority, source checks and lifetime.
+    nonisolated func sampleVideo(asset: MediaAssetRecord, url: URL, times: [Int64], maximumPixelSize: Int,
+                                 reuse: Bool, consume: (CullingVideoThumbnail) throws -> Void) async throws {
+        var generator: AVAssetImageGenerator?
+        if reuse {
+            guard asset.mediaKind == .video else { throw CullingInspectionError.wrongMediaKind }
+            _ = try await verifySource(asset: asset, url: url)
+            generator = Self.videoGenerator(url: url, maximumPixelSize: maximumPixelSize)
+        }
+        for time in times {
+            try Task.checkCancellation()
+            let frame = try await videoThumbnail(asset: asset, url: url, timeMS: time,
+                maximumPixelSize: maximumPixelSize, generator: generator)
+            try consume(frame)
+        }
+    }
+
+    private nonisolated static func videoGenerator(url: URL, maximumPixelSize: Int) -> AVAssetImageGenerator {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        let maximumSize = min(2_560, max(32, maximumPixelSize))
+        generator.maximumSize = CGSize(width: maximumSize, height: maximumSize)
+        generator.requestedTimeToleranceBefore = CMTime(value: 100, timescale: 1_000)
+        generator.requestedTimeToleranceAfter = CMTime(value: 100, timescale: 1_000)
+        return generator
+    }
+
+    private nonisolated func videoThumbnail(asset: MediaAssetRecord, url: URL, timeMS: Int64, maximumPixelSize: Int,
+                                generator shared: AVAssetImageGenerator?) async throws -> CullingVideoThumbnail {
         try await perform(name: "视频预览", timeout: .seconds(25)) {
             guard asset.mediaKind == .video else { throw CullingInspectionError.wrongMediaKind }
             guard timeMS >= 0, timeMS < max(1, asset.durationMS) else {
                 throw CullingInspectionError.invalidVideoTime
             }
             let snapshot = try Self.beginRead(asset: asset, url: url)
-            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-            generator.appliesPreferredTrackTransform = true
-            let maximumSize = min(2_560, max(32, maximumPixelSize))
-            generator.maximumSize = CGSize(width: maximumSize, height: maximumSize)
-            generator.requestedTimeToleranceBefore = CMTime(value: 100, timescale: 1_000)
-            generator.requestedTimeToleranceAfter = CMTime(value: 100, timescale: 1_000)
+            let generator = shared ?? Self.videoGenerator(url: url, maximumPixelSize: maximumPixelSize)
             return try await withTaskCancellationHandler {
                 let (image, actualTime) = try await generator.image(at: CMTime(value: timeMS, timescale: 1_000))
                 try Task.checkCancellation()
@@ -687,16 +719,21 @@ public actor CullingMediaInspector {
         return groups.filter { $0.count > 1 }
     }
 
-    private func perform<T: Sendable>(name: String, timeout: Duration,
+    private nonisolated func perform<T: Sendable>(name: String, timeout: Duration,
         priority: AsyncOperationPriority = .foreground,
         operation: @escaping @Sendable () async throws -> T) async throws -> T {
         let gate = Self.operationGate
         return try await AsyncTimeout.run(for: timeout, operationName: name) {
-            try await gate.acquire(priority: priority)
+            let trace = PipelineTiming.cullingID
+            try await PipelineTiming.measure("culling_inspector_gate", id: trace) {
+                try await gate.acquire(priority: priority)
+            }
             let worker = Task.detached(priority: priority == .foreground ? .userInitiated : .utility) {
                 do {
                     try Task.checkCancellation()
-                    let result = try await operation()
+                    let result = try await PipelineTiming.measure("culling_inspector_work", id: trace) {
+                        try await operation()
+                    }
                     try Task.checkCancellation()
                     await gate.release()
                     return result

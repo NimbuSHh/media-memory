@@ -51,12 +51,38 @@ final class CullingPhotoBatchAnalyzerTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(results[2].suggestion?.analysis?.reviewRecommended, true)
     }
 
+    func testDirectArrayAndFencedArrayKeepPhotoIdentityAndReviewChecks() throws {
+        let photos = evidence(ids: ["first", "second"])
+        let rows = [row(1, positive: "逆光", needsDetail: true), row(0, positive: "层次")]
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: rows), as: UTF8.self)
+        let wrapped = try parse(rows, evidence: photos)
+        for text in [json, "```json\n\(json)\n```", "  ```JSON\r\n\(json)\r\n```\n"] {
+            let results = try CullingAutoAnalyzer.parsePhotoBatch(text, evidence: photos, modelID: "synthetic-model")
+            XCTAssertEqual(results.map(\.assetID), ["first", "second"])
+            XCTAssertEqual(results.map { $0.suggestion?.reason }, wrapped.map { $0.suggestion?.reason })
+            XCTAssertEqual(results.map { $0.suggestion?.analysis }, wrapped.map { $0.suggestion?.analysis })
+            XCTAssertNotNil(pendingIssue(results[1]))
+        }
+        for text in ["\(json) extra", "explanation \(json)", "```json\n\(json)", String(json.dropLast()),
+                     "\(json)\n\(json)", "```json\n\(json)\n```\n```\n\(json)\n```",
+                     String(repeating: " ", count: 131_072) + json, "[" + String(repeating: "0,", count: 16) + "0]"] {
+            XCTAssertThrowsError(try CullingAutoAnalyzer.parsePhotoBatch(text, evidence: photos, modelID: "synthetic-model"))
+        }
+        let duplicate = try JSONSerialization.data(withJSONObject: rows + [["i": 0]])
+        let result = try CullingAutoAnalyzer.parsePhotoBatch(String(decoding: duplicate, as: UTF8.self),
+            evidence: photos, modelID: "synthetic-model")
+        assertFailure(result[0])
+        assertSuccess(result[1])
+    }
+
     func testMissingAndDuplicateRowsFailOnlyTheirOwnAssets() throws {
         let photos = evidence(ids: ["zero", "one", "two"])
         let missing = try parse([row(2), row(0)], evidence: photos)
         assertSuccess(missing[0]); assertFailure(missing[1]); assertSuccess(missing[2])
         let duplicate = try parse([row(0), row(1), row(1), row(2)], evidence: photos)
         assertSuccess(duplicate[0]); assertFailure(duplicate[1]); assertSuccess(duplicate[2])
+        let malformedDuplicate = try parse([row(0), row(1), ["i": 1], row(2)], evidence: photos)
+        assertSuccess(malformedDuplicate[0]); assertFailure(malformedDuplicate[1]); assertSuccess(malformedDuplicate[2])
     }
 
     func testInvalidDimensionsFailOnlyTheAffectedRow() throws {

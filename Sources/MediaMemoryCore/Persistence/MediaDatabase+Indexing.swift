@@ -81,7 +81,11 @@ extension MediaDatabase {
         _ = try statement.step()
     }
 
-    /// One asset owns all background processing lanes at a time. A running
+    // A description with private frame files is still a running, revision-checked
+    // job. Only source scheduling may ignore it. Recovery resets its checkpoint.
+    static let framesReadyStage = "description_frames_ready"
+
+    /// One asset owns the original-media slot at a time. A running
     /// asset remains sticky; otherwise the pending asset from the first
     /// library in processing order wins (library_root.processing_rank, then
     /// path order as tie-break within a library).
@@ -94,6 +98,7 @@ extension MediaDatabase {
             WHERE j.asset_id IS NOT NULL
               AND j.kind IN ('segment_asset', 'index_segment', 'describe_segment')
               AND j.status = 'running'
+              AND (j.kind <> 'describe_segment' OR j.checkpoint_json IS NOT ?)
               AND \(Self.processableJobSQL)
             ORDER BY coalesce(a.relative_path, '') COLLATE NOCASE,
                      coalesce(a.standardized_path, '') COLLATE NOCASE,
@@ -101,6 +106,7 @@ extension MediaDatabase {
             LIMIT 1
             """
         )
+        try running.bind(.text(checkpoint(stage: Self.framesReadyStage)), at: 1)
         if try running.step() {
             return running.text(at: 0)
         }
@@ -167,8 +173,10 @@ extension MediaDatabase {
     public func hasActiveProcessingWork(
         assetID: String,
         requiresEvidence: Bool,
-        requiresDescriptions: Bool
+        requiresDescriptions: Bool,
+        sourceOnly: Bool = false
     ) throws -> Bool {
+        let detached: SQLiteValue = sourceOnly ? .text(checkpoint(stage: Self.framesReadyStage)) : .null
         let statement = try connection.prepare(
             """
             SELECT 1
@@ -176,11 +184,13 @@ extension MediaDatabase {
             WHERE j.asset_id = ?
               AND j.kind IN ('segment_asset', 'index_segment', 'describe_segment')
               AND j.status = 'running'
+              AND (?2 IS NULL OR j.kind <> 'describe_segment' OR j.checkpoint_json IS NOT ?2)
               AND \(Self.processableJobSQL)
             LIMIT 1
             """
         )
         try statement.bind(.text(assetID), at: 1)
+        try statement.bind(detached, at: 2)
         if try statement.step() { return true }
 
         let asset = try connection.prepare(
@@ -257,7 +267,9 @@ extension MediaDatabase {
                     AND ? = 1
                     AND (
                         description.id IS NULL
-                        OR description.status IN ('pending', 'running')
+                        OR description.status = 'pending'
+                        OR (description.status = 'running'
+                            AND (?3 IS NULL OR description.checkpoint_json IS NOT ?3))
                     )
                 )
               )
@@ -266,6 +278,7 @@ extension MediaDatabase {
         )
         try incomplete.bind(.text(assetID), at: 1)
         try incomplete.bind(.integer(requiresDescriptions ? 1 : 0), at: 2)
+        try incomplete.bind(detached, at: 3)
         return try incomplete.step()
     }
 
@@ -1416,7 +1429,8 @@ extension MediaDatabase {
     }
 
     private func replaceEvidence(
-        assetID: String, segmentID: String, fingerprint: String, output: SegmentIndexOutput, now: Date
+        assetID: String, segmentID: String, fingerprint: String, hasAudio: Bool,
+        output: SegmentIndexOutput, now: Date
     ) throws {
         let deleteFTS = try connection.prepare("DELETE FROM evidence_fts WHERE segment_id = ?")
         try deleteFTS.bind(.text(segmentID), at: 1)
@@ -1427,22 +1441,15 @@ extension MediaDatabase {
             _ = try delete.step()
         }
 
-        let asrRunID = try insertRun(
-            assetID: assetID,
-            kind: "asr",
-            modelID: output.asrModelID,
-            fingerprint: fingerprint,
-            runtimeVersion: output.runtimeVersion,
-            now: now
-        )
-        let alignmentRunID = try insertRun(
-            assetID: assetID,
-            kind: "alignment",
-            modelID: output.alignerModelID,
-            fingerprint: fingerprint,
-            runtimeVersion: output.runtimeVersion,
-            now: now
-        )
+        // A silent audio stream still has ASR provenance. A source without
+        // any audio stream never ran either model.
+        func speechRun(_ kind: String, model: String) throws -> String? {
+            guard hasAudio || !output.transcripts.isEmpty else { return nil }
+            return try insertRun(assetID: assetID, kind: kind, modelID: model, fingerprint: fingerprint,
+                                 runtimeVersion: output.runtimeVersion, now: now)
+        }
+        let asrRunID = try speechRun("asr", model: output.asrModelID)
+        let alignmentRunID = try speechRun("alignment", model: output.alignerModelID)
         let ocrRunID = try insertRun(
             assetID: assetID,
             kind: "ocr",
@@ -1455,8 +1462,8 @@ extension MediaDatabase {
             // 数据库约束要求 end_ms > start_ms；跳过聚合产生的零时长句子。
             guard transcript.endMS > transcript.startMS else { continue }
             let evidenceID = "\(segmentID):transcript:\(index)"
-            let runID = transcript.timingSource == "forced_alignment_sentence"
-                ? alignmentRunID : asrRunID
+            guard let runID = transcript.timingSource == "forced_alignment_sentence"
+                ? alignmentRunID : asrRunID else { throw MediaDatabaseDerivationError.evidenceInputChanged }
             let statement = try connection.prepare(
                 """
                 INSERT INTO transcript_segment (
@@ -1561,7 +1568,7 @@ extension MediaDatabase {
             )
             let source = try connection.prepare(
                 """
-                SELECT a.fingerprint
+                SELECT a.fingerprint, a.audio_track_count
                 FROM segment s
                 JOIN media_asset a ON a.id = s.asset_id
                 WHERE s.id = ? AND a.status = 'ready' AND a.invalidated_at IS NULL AND a.is_excluded = 0
@@ -1592,6 +1599,7 @@ extension MediaDatabase {
                 }
             } else {
                 try replaceEvidence(assetID: assetID, segmentID: segmentID, fingerprint: fingerprint,
+                                    hasAudio: source.integer(at: 1) > 0,
                                     output: output, now: now)
             }
             let parameters = try evidenceDigest.map {
@@ -1764,7 +1772,36 @@ extension MediaDatabase {
         modelID: String,
         inputVersions: [String]
     ) throws -> [StoredEmbedding] {
-        guard !inputVersions.isEmpty else { return [] }
+        var records: [StoredEmbedding] = []
+        try forEachEmbedding(modelID: modelID, inputVersions: inputVersions) { records.append($0) }
+        return records
+    }
+
+    /// Build directly from SQLite, keeping only one unnormalized row live.
+    /// The revision and rows must describe the same WAL snapshot.
+    func updatedVectorIndex(
+        modelID: String, inputVersions: [String], cachedRevision: String?
+    ) throws -> (revision: String, index: SemanticVectorIndex)? {
+        try connection.inReadTransaction {
+            let state = try embeddingIndexState(modelID: modelID, inputVersions: inputVersions)
+            guard state.revision != cachedRevision else { return nil }
+            var index = SemanticVectorIndex(records: [])
+            var first = true
+            try forEachEmbedding(modelID: modelID, inputVersions: inputVersions) { row in
+                if first {
+                    index = SemanticVectorIndex(dimension: row.values.count, capacity: state.count)
+                    first = false
+                }
+                index.append(row)
+            }
+            return (state.revision, index)
+        }
+    }
+
+    private func forEachEmbedding(
+        modelID: String, inputVersions: [String], visit: (StoredEmbedding) -> Void
+    ) throws {
+        guard !inputVersions.isEmpty else { return }
         let placeholders = inputVersions.map { _ in "?" }.joined(separator: ",")
         let statement = try connection.prepare(
             """
@@ -1782,8 +1819,8 @@ extension MediaDatabase {
         for (index, version) in inputVersions.enumerated() {
             try statement.bind(.text(version), at: Int32(index + 2))
         }
-        var records: [StoredEmbedding] = []
         while try statement.step() {
+            try Task.checkCancellation()
             guard let segmentID = statement.text(at: 0),
                   let data = statement.blob(at: 2) else { continue }
             let dimension = Int(statement.integer(at: 1))
@@ -1791,9 +1828,8 @@ extension MediaDatabase {
             guard values.count == dimension else {
                 throw MediaDatabaseDerivationError.invalidVector
             }
-            records.append(StoredEmbedding(segmentID: segmentID, values: values))
+            visit(StoredEmbedding(segmentID: segmentID, values: values))
         }
-        return records
     }
 
     /// 单一配方版本的兼容入口。
@@ -1805,7 +1841,13 @@ extension MediaDatabase {
         modelID: String,
         inputVersions: [String]
     ) throws -> String {
-        guard !inputVersions.isEmpty else { return "0:0:0" }
+        try embeddingIndexState(modelID: modelID, inputVersions: inputVersions).revision
+    }
+
+    private func embeddingIndexState(
+        modelID: String, inputVersions: [String]
+    ) throws -> (revision: String, count: Int) {
+        guard !inputVersions.isEmpty else { return ("0:0:0", 0) }
         let placeholders = inputVersions.map { _ in "?" }.joined(separator: ",")
         let statement = try connection.prepare(
             """
@@ -1822,8 +1864,9 @@ extension MediaDatabase {
         for (index, version) in inputVersions.enumerated() {
             try statement.bind(.text(version), at: Int32(index + 2))
         }
-        guard try statement.step() else { return "0:0:0" }
-        return "\(statement.integer(at: 0)):\(String(format: "%.17g", statement.real(at: 1))):\(statement.integer(at: 2))"
+        guard try statement.step() else { return ("0:0:0", 0) }
+        let count = Int(statement.integer(at: 0))
+        return ("\(count):\(String(format: "%.17g", statement.real(at: 1))):\(statement.integer(at: 2))", count)
     }
 
     private static let searchEligibilitySQL = """
@@ -2209,7 +2252,8 @@ extension MediaDatabase {
     ) throws -> VerifiedDescription.Candidate? {
         let query = try connection.prepare(
             """
-            SELECT r.id, json_extract(r.parameters_json, '$.request_sha256'), d.description_json
+            SELECT r.id, CASE WHEN json_valid(r.parameters_json) THEN json_extract(r.parameters_json, '$.request_sha256') END,
+                   d.description_json, CASE WHEN json_valid(r.parameters_json) THEN json_extract(r.parameters_json, '$.description_proof') END
             FROM segment_description d JOIN derivation_run r ON r.id = d.derivation_run_id
             WHERE d.segment_id = ? AND r.source_fingerprint = ? AND r.model_id = ?
               AND d.prompt_version = ? AND r.status = 'succeeded' AND r.kind = 'description'
@@ -2222,7 +2266,7 @@ extension MediaDatabase {
               let json = query.text(at: 2),
               let value = try? JSONDecoder().decode(SegmentDescription.self, from: Data(json.utf8))
         else { return nil }
-        return .init(runID: run, digest: digest, value: value)
+        return .init(runID: run, digest: digest, value: value, proof: query.text(at: 3))
     }
 
     public func commitDescription(
@@ -2271,7 +2315,7 @@ extension MediaDatabase {
                     segmentID: segmentID, fingerprint: sourceFingerprint,
                     modelID: modelID, promptVersion: promptVersion
                 ), candidate.runID == runID, candidate.digest == inference.requestDigest,
-                   candidate.value == description else {
+                   candidate.proof == inference.proof, candidate.value == description else {
                     throw MediaDatabaseDerivationError.descriptionInputChanged
                 }
             }
@@ -2285,7 +2329,7 @@ extension MediaDatabase {
                 inputVersion: inputVersion,
                 description: description,
                 json: json,
-                requestDigest: inference.requestDigest, reusedRunID: inference.reusedRunID,
+                requestDigest: inference.requestDigest, reusedRunID: inference.reusedRunID, proof: inference.proof,
                 now: now
             )
             try finishJob(claim: claim, now: now)
@@ -2320,14 +2364,16 @@ extension MediaDatabase {
         json: String,
         requestDigest: String? = nil,
         reusedRunID: String? = nil,
+        proof: String? = nil,
         now: Date
     ) throws {
         let source = try connection.prepare(
             """
-            SELECT a.id, a.fingerprint, e.derivation_run_id
+            SELECT a.id, a.fingerprint, e.derivation_run_id, d.description_json
             FROM segment s
             JOIN media_asset a ON a.id = s.asset_id
             JOIN segment_embedding e ON e.segment_id = s.id
+            LEFT JOIN segment_description d ON d.segment_id = s.id
             WHERE s.id = ? AND a.status = 'ready'
               AND a.invalidated_at IS NULL AND a.is_excluded = 0
             """
@@ -2345,9 +2391,11 @@ extension MediaDatabase {
         guard currentInputRevision == expectedInputRevision else {
             throw MediaDatabaseDerivationError.descriptionInputChanged
         }
+        let previousJSON = source.text(at: 3)
         var parameters = ["prompt_version": promptVersion, "input_revision": expectedInputRevision]
         parameters["request_sha256"] = requestDigest
         parameters["reused_from"] = reusedRunID
+        parameters["description_proof"] = proof
         let parametersData = try JSONSerialization.data(withJSONObject: parameters)
         let runID = try insertRun(
             assetID: assetID,
@@ -2378,6 +2426,14 @@ extension MediaDatabase {
         ]
         try bind(values, to: statement)
         _ = try statement.step()
+        // A new model run still has its own revision and provenance. Keep
+        // the search rows only if the entire stored projection is intact.
+        if let previousJSON,
+           let previous = try? JSONDecoder().decode(SegmentDescription.self, from: Data(previousJSON.utf8)),
+           previous.searchableVisualTexts == description.searchableVisualTexts,
+           try visualIndexMatches(segmentID: segmentID, texts: description.searchableVisualTexts) {
+            return
+        }
         try replaceVisualDescriptionFTS(segmentID: segmentID, description: description)
     }
 
@@ -2464,6 +2520,18 @@ extension MediaDatabase {
             )
         }
         return rows
+    }
+
+    private func visualIndexMatches(segmentID: String, texts: [String]) throws -> Bool {
+        let rows = try connection.prepare(
+            "SELECT evidence_id, text FROM evidence_fts WHERE segment_id = ? AND evidence_type = 'visual' ORDER BY rowid"
+        )
+        try rows.bind(.text(segmentID), at: 1)
+        for (index, text) in texts.enumerated() {
+            guard try rows.step(), rows.text(at: 0) == "\(segmentID):visual:\(index)",
+                  let value = rows.text(at: 1), value.utf8.elementsEqual(text.utf8) else { return false }
+        }
+        return try !rows.step()
     }
 
     private func replaceVisualDescriptionFTS(

@@ -28,18 +28,8 @@ extension CullingAutoAnalyzer {
             throw CullingAutoAnalysisError.insufficientEvidence("照片组无效。")
         }
         let key = apiKey, session = session
-        return try await AsyncTimeout.run(for: .seconds(300), operationName: "成组审片") {
-            try await Self.gate.acquire(priority: .background)
-            let worker = Task.detached(priority: .utility) {
-                do {
-                    let result = try await Self.runPhotoBatch(inputs, purpose: purpose,
-                        endpoint: endpoint, apiKey: key, session: session)
-                    await Self.gate.release()
-                    return result
-                } catch { await Self.gate.release(); throw error }
-            }
-            return try await withTaskCancellationHandler { try await worker.value }
-                onCancel: { worker.cancel() }
+        return try await Self.withBackgroundGate("成组审片", stage: "culling_photo_batch") {
+            try await Self.runPhotoBatch(inputs, purpose: purpose, endpoint: endpoint, apiKey: key, session: session)
         }
     }
 
@@ -50,6 +40,7 @@ extension CullingAutoAnalyzer {
         let variance: Double?
         let coverage: String
         var aestheticScore: Double? = nil
+        var isRaw = false
     }
 
     private nonisolated static func runPhotoBatch(_ inputs: [CullingAnalysisInput], purpose: String,
@@ -65,14 +56,15 @@ extension CullingAutoAnalyzer {
                     variance: photo.luminanceVariance,
                     coverage: "整体预览 \(image.width)×\(image.height)，来源 \(photo.metadata.displayWidth)×\(photo.metadata.displayHeight)。本轮评价构图、光色、瞬间和表达；尚未逐像素核验微焦、微抖、眼睛状态。"
                         + (photo.metadata.isRaw ? "RAW 预览采用相机内嵌图或系统显影，未应用用户后期预设。" : ""),
-                    aestheticScore: try CullingMediaInspector.aestheticScore(for: photo.overview)))
+                    aestheticScore: try CullingMediaInspector.aestheticScore(for: photo.overview), isRaw: photo.metadata.isRaw))
             } catch is CancellationError { throw CancellationError() }
             catch { results.append(CullingAnalysisResult(assetID: input.asset.id, suggestion: nil, failure: error.localizedDescription)) }
         }
         guard !evidence.isEmpty else { return results }
         try Task.checkCancellation()
         let request = try makeBatchRequest(endpoint: endpoint, apiKey: apiKey, evidence: evidence, purpose: purpose)
-        let completion = try await completion(request: request, requestedModelID: endpoint.modelID, session: session)
+        let (completion, predictions) = try await calibratedCompletion(request: request, modelID: endpoint.modelID,
+            session: session, evidence: evidence, inspector: inspector)
         let parsed = try parsePhotoBatch(completion.text, evidence: evidence, modelID: completion.model.displayName)
         for result in parsed {
             try Task.checkCancellation()
@@ -80,7 +72,7 @@ extension CullingAutoAnalyzer {
             do {
                 var suggestion = result.suggestion
                 if let existing = suggestion {
-                    let learned = try await inspector.learnedAesthetic(asset: input.asset, url: input.url)
+                    let learned = try await predictions.value(for: input, inspector: inspector)
                     suggestion = try applyingLearnedAesthetic(existing, learned: learned)
                 }
                 _ = try await inspector.verifySource(asset: input.asset, url: input.url)
@@ -122,22 +114,33 @@ extension CullingAutoAnalyzer {
     private struct BatchRowID: Decodable { let i: Int }
     private struct BatchRow: Decodable { let i: Int; let p: String; let n: String; let r: [Int]; let q: Bool }
 
+    /// Some local models return the items array directly. Require a complete
+    /// array and keep the same per-row validation, including duplicate detection.
+    private nonisolated static func batchRows(_ text: String) -> [Any]? {
+        guard text.utf8.count <= 128 * 1_024 else { return nil }
+        let body = jsonBody(text)
+        if body.first(where: { !$0.isWhitespace }) == "[" {
+            return try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [Any]
+        }
+        guard let json = jsonObject(in: text),
+              let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return nil }
+        return object["items"] as? [Any]
+    }
+
     nonisolated static func parsePhotoBatch(_ text: String, evidence: [BatchEvidence], modelID: String) throws -> [CullingAnalysisResult] {
-        guard let json = jsonObject(in: text), let data = json.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let rawRows = object["items"] as? [Any], rawRows.count <= photoBatchSize * 2 else {
+        guard let rawRows = batchRows(text), rawRows.count <= photoBatchSize * 2 else {
             throw CullingAutoAnalysisError.invalidModelOutput("照片组响应缺少有效 items。")
         }
-        let rows = rawRows.compactMap { $0 as? [String: Any] }
+        // A malformed row with a valid index still counts towards duplicate detection.
+        var rows = [Int: [Data]]()
+        for case let object as [String: Any] in rawRows {
+            guard let data = try? JSONSerialization.data(withJSONObject: object),
+                  let id = try? JSONDecoder().decode(BatchRowID.self, from: data) else { continue }
+            rows[id.i, default: []].append(data)
+        }
         return evidence.enumerated().map { index, photo in
             do {
-                let matching = rows.filter { row in
-                    guard let data = try? JSONSerialization.data(withJSONObject: row),
-                          let id = try? JSONDecoder().decode(BatchRowID.self, from: data) else { return false }
-                    return id.i == index
-                }
-                guard matching.count == 1, let object = matching.first,
-                      let data = try? JSONSerialization.data(withJSONObject: object),
+                guard let matching = rows[index], matching.count == 1, let data = matching.first,
                       let row = try? JSONDecoder().decode(BatchRow.self, from: data),
                       row.p.count <= 160, row.n.count <= 160,
                       !row.p.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !row.n.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

@@ -3,6 +3,27 @@ import Foundation
 import XCTest
 
 final class ConcurrencyTests: XCTestCase {
+    func testBackgroundCullingTimeoutStartsAfterSharedModelBecomesFree() async throws {
+        try await CullingAutoAnalyzer.gate.acquire()
+        let queued = Task {
+            try await CullingAutoAnalyzer.withBackgroundGate("选片", stage: "test", timeout: .milliseconds(100)) { 42 }
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        await CullingAutoAnalyzer.gate.release()
+        let value = try await queued.value
+        XCTAssertEqual(value, 42)
+
+        do {
+            try await CullingAutoAnalyzer.withBackgroundGate("选片", stage: "test", timeout: .milliseconds(50)) {
+                try await Task.sleep(for: .seconds(5))
+            }
+            XCTFail("Active analysis must still time out")
+        } catch is AsyncTimeoutError {}
+        try await AsyncTimeout.run(for: .seconds(2), operationName: "等待释放") {
+            try await CullingAutoAnalyzer.gate.withPermit { }
+        }
+    }
+
     func testAsyncTimeoutReturnsAndCancelsSlowOperation() async throws {
         let started = ContinuousClock.now
         do {
@@ -56,6 +77,46 @@ final class ConcurrencyTests: XCTestCase {
 
         await gate.release()
         try await gate.acquire()
+        await gate.release()
+    }
+
+    func testGateGrowthAdmitsWaiterAndShrinkWaitsForExistingOwners() async throws {
+        let gate = AsyncOperationGate()
+        try await gate.acquire()
+        let second = Task { try await gate.acquire() }
+        await gate.setCapacity(2)
+        try await second.value
+        await gate.setCapacity(1)
+        let events = GateEventRecorder()
+        let last = Task {
+            try await gate.acquire()
+            await events.append("last")
+            await gate.release()
+        }
+        await gate.release()
+        try await Task.sleep(for: .milliseconds(20))
+        let early = await events.values
+        XCTAssertTrue(early.isEmpty)
+        await gate.release()
+        try await last.value
+        let final = await events.values
+        XCTAssertEqual(final, ["last"])
+    }
+
+    func testTwoSlotsPreserveCapacityWhenQueuedRequestIsCancelled() async throws {
+        let gate = AsyncOperationGate(capacity: 2)
+        try await gate.acquire()
+        try await gate.acquire()
+        let waiter = Task { try await gate.acquire() }
+        try await Task.sleep(for: .milliseconds(25))
+        waiter.cancel()
+        do {
+            try await waiter.value
+            XCTFail("A third request exceeded the limit")
+        } catch is CancellationError {}
+        await gate.release()
+        try await gate.acquire()
+        await gate.release()
         await gate.release()
     }
 
@@ -161,6 +222,58 @@ final class ConcurrencyTests: XCTestCase {
 
         try await worker.ping()
         await worker.stop()
+    }
+
+    func testPauseNeverStartsOrInterruptsAQueryWorkerAndRetainsWarmSearch() async throws {
+        let fixture = try ReusableEmbeddingWorkerFixture()
+        let config = ModelConfiguration(
+            schemaVersion: 1, omlx: .init(baseURL: URL(string: "http://127.0.0.1:8000/v1")!,
+                                        asrModelID: "asr", descriptionModelID: "vlm"),
+            worker: fixture.configuration
+        )
+        let runtime = try ModelRuntime(configuration: config, apiKey: "", workRoot: fixture.root)
+        await runtime.trimPausedModels()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.operations.path))
+        let query = Task { try await runtime.embedQuery(text: "query", instruction: "search") }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        while !FileManager.default.fileExists(atPath: fixture.operations.path) {
+            guard ContinuousClock.now < deadline else { throw CocoaError(.coderValueNotFound) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        await runtime.trimPausedModels()
+        await runtime.handlePressure(critical: true)
+        let value = try await query.value
+        XCTAssertEqual(value.values, [1, 0])
+        await runtime.trimPausedModels()
+        _ = try await runtime.embedQuery(text: "again", instruction: "search")
+        XCTAssertEqual(try fixture.processStartCount(), 1)
+        let operations = try String(contentsOf: fixture.operations, encoding: .utf8)
+        XCTAssertEqual(operations.split(separator: "\n"), ["embed", "idle", "embed"])
+        await runtime.handlePressure(critical: true, now: .now.advanced(by: .seconds(31)))
+        await runtime.handlePressure(critical: false, normal: true)
+        let restarted = try await runtime.embedQuery(text: "after eviction", instruction: "search")
+        XCTAssertEqual(restarted.values, [1, 0])
+        XCTAssertEqual(try fixture.processStartCount(), 2)
+        await runtime.stopDirectModels()
+        await runtime.trimPausedModels()
+        XCTAssertEqual(try fixture.processStartCount(), 2)
+    }
+
+    func testSharedPermitIsReturnedOnFailureAndHonorsExplicitConcurrency() async throws {
+        if ProcessInfo.processInfo.environment["MEDIA_MEMORY_SHARED_MODEL_GATE"] == nil {
+            let local = URL(string: "http://127.0.0.1:8000/chat")
+            XCTAssertTrue(PipelineOptions.sharesCullingGate(endpoint: local, width: 1))
+            XCTAssertFalse(PipelineOptions.sharesCullingGate(endpoint: local, width: 2))
+            XCTAssertFalse(PipelineOptions.sharesCullingGate(endpoint: URL(string: "https://example.org"), width: 1))
+        }
+        let gate = AsyncOperationGate()
+        do {
+            try await gate.withPermit { throw CancellationError() }
+            XCTFail("expected cancellation")
+        } catch is CancellationError {}
+        let idle = await gate.acquireIfIdle()
+        XCTAssertTrue(idle)
+        if idle { await gate.release() }
     }
 
     func testCancellingQueryRequestPreservesWorkerUntilExplicitStop() async throws {
@@ -283,10 +396,11 @@ private final class ChunkedWorkerFixture: @unchecked Sendable {
     }
 }
 
-private final class ReusableEmbeddingWorkerFixture: @unchecked Sendable {
+final class ReusableEmbeddingWorkerFixture: @unchecked Sendable {
     let root: URL
     let configuration: ModelConfiguration.Worker
     private let startsURL: URL
+    var operations: URL { root.appending(path: "operations.txt") }
 
     init() throws {
         root = FileManager.default.temporaryDirectory.appending(
@@ -312,9 +426,13 @@ private final class ReusableEmbeddingWorkerFixture: @unchecked Sendable {
             handle.write("start\\n")
         for line in sys.stdin:
             request = json.loads(line)
+            with open(os.path.join(os.environ["MEDIA_MEMORY_WORK_ROOT"], "operations.txt"), "a") as handle:
+                handle.write(request["operation"] + "\\n")
             if request.get("operation") == "embed":
                 time.sleep(0.15)
                 result = {"dimension": 2, "vector": [1.0, 0.0], "norm": 1.0}
+            elif request.get("operation") in ("idle", "trim"):
+                result = {"status": "trimmed"}
             else:
                 result = {"status": "ready"}
             sys.stdout.write(json.dumps({"ok": True, "result": result}) + "\\n")

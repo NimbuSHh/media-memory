@@ -71,23 +71,39 @@ public actor CullingAutoAnalyzer {
     public func analyze(asset: MediaAssetRecord, url: URL, purpose: String) async throws -> CullingSuggestion {
         let resolved = try Self.resolveEndpoint(endpoint, apiKey: apiKey)
         let key = apiKey, session = session
-        return try await AsyncTimeout.run(for: .seconds(300), operationName: "自动选片") {
-            try await Self.gate.acquire(priority: .background)
-            let worker = Task.detached(priority: .utility) {
-                do {
-                    try Task.checkCancellation()
-                    let result = try await Self.run(asset: asset, url: url, purpose: purpose,
-                                                    endpoint: resolved, apiKey: key, session: session)
-                    await Self.gate.release()
-                    return result
-                } catch {
-                    await Self.gate.release()
-                    throw error
+        return try await Self.withBackgroundGate("自动选片", stage: "culling_single") {
+            try await Self.run(asset: asset, url: url, purpose: purpose, endpoint: resolved, apiKey: key, session: session)
+        }
+    }
+
+    // A timed-out caller may return before a decoder stops. Only the worker
+    // that actually owns the permit can release it, including on cancellation.
+    nonisolated static func withBackgroundGate<T: Sendable>(_ name: String, stage: String,
+        timeout: Duration = .seconds(300), operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        // A library description can hold this permit for longer than a full
+        // culling timeout. Waiting is cancellable and consumes no analysis time.
+        let trace = PipelineTiming.cullingID
+        try await PipelineTiming.measure("culling_model_gate", id: trace) {
+            try await gate.acquire(priority: .background)
+        }
+        let worker = Task.detached(priority: .utility) {
+            do {
+                try Task.checkCancellation()
+                let result = try await PipelineTiming.$cullingID.withValue(trace) {
+                    try await PipelineTiming.measure(stage, id: trace, operation: operation)
                 }
+                await gate.release()
+                return result
+            } catch {
+                await gate.release()
+                throw error
             }
-            return try await withTaskCancellationHandler {
-                try await worker.value
-            } onCancel: { worker.cancel() }
+        }
+        do {
+            return try await AsyncTimeout.run(for: timeout, operationName: name) { try await worker.value }
+        } catch {
+            worker.cancel()
+            throw error
         }
     }
 
@@ -209,10 +225,9 @@ public actor CullingAutoAnalyzer {
         guard asset.durationMS > 0 else { throw CullingAutoAnalysisError.insufficientEvidence("视频时长无效。") }
         var images: [EvidenceImage] = []
         var actualTimes = Set<Int64>()
-        for time in sampleTimes(durationMS: asset.durationMS) {
-            try Task.checkCancellation()
-            let frame = try await inspector.videoThumbnail(asset: asset, url: url, timeMS: time, maximumPixelSize: 960)
-            guard frame.actualTimeMS >= 0, frame.actualTimeMS < asset.durationMS else { continue }
+        try await inspector.sampleVideo(asset: asset, url: url, times: sampleTimes(durationMS: asset.durationMS),
+                                        maximumPixelSize: 960, reuse: PipelineOptions.reuseVideoGenerator) { frame in
+            guard frame.actualTimeMS >= 0, frame.actualTimeMS < asset.durationMS else { return }
             if actualTimes.insert(frame.actualTimeMS).inserted {
                 images.append(EvidenceImage(jpeg: try jpeg(frame.image), label: "视频实际时点 \(frame.actualTimeMS) ms",
                     timeMS: frame.actualTimeMS, region: nil, sourcePixelDetail: false,
@@ -338,11 +353,15 @@ public actor CullingAutoAnalyzer {
         let model: GenerationModel
     }
 
-    nonisolated static func completion(request: URLRequest, requestedModelID: String, session: URLSession) async throws -> Completion {
+    nonisolated static func completion(request: URLRequest, requestedModelID: String, session: URLSession,
+                                         onUpload: (@Sendable () -> Void)? = nil) async throws -> Completion {
         var request = request
         while true {
             try Task.checkCancellation()
-            let (data, http) = try await send(request, session: session)
+            let attempt = request
+            let (data, http) = try await PipelineTiming.measure("culling_http", id: PipelineTiming.cullingID) {
+                try await send(attempt, session: session, onUpload: onUpload)
+            }
             if (200..<300).contains(http.statusCode) {
                 return try decodeCompletion(data, requestedModelID: requestedModelID)
             }
@@ -354,9 +373,15 @@ public actor CullingAutoAnalyzer {
         }
     }
 
-    private nonisolated static func send(_ request: URLRequest, session: URLSession) async throws -> (Data, HTTPURLResponse) {
+    private nonisolated static func send(_ request: URLRequest, session: URLSession, onUpload: (@Sendable () -> Void)?) async throws -> (Data, HTTPURLResponse) {
         let data: Data, response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
+        do {
+            if let onUpload {
+                (data, response) = try await session.data(for: request, delegate: CullingNoRedirectDelegate(onUpload: onUpload))
+            } else {
+                (data, response) = try await session.data(for: request)
+            }
+        }
         catch {
             if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             // Never expose a body, request dump, or credential-bearing detail.
@@ -543,6 +568,17 @@ public actor CullingAutoAnalyzer {
         return object
     }
 
+    /// Strip only a single complete Markdown JSON fence, never surrounding prose.
+    nonisolated static func jsonBody(_ text: String) -> Substring {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard body.hasPrefix("```"), body.hasSuffix("```"), let newline = body.firstIndex(where: \.isNewline) else {
+            return text[...]
+        }
+        let opener = body[..<newline].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard opener == "```json" || opener == "```" else { return text[...] }
+        return body[body.index(after: newline)..<body.index(body.endIndex, offsetBy: -3)]
+    }
+
     nonisolated static func jsonObject(in text: String) -> String? {
         guard text.utf8.count <= 128 * 1_024 else { return nil }
         let candidate: Substring
@@ -568,6 +604,15 @@ public actor CullingAutoAnalyzer {
 }
 
 final class CullingNoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let onUpload: (@Sendable () -> Void)?
+
+    init(onUpload: (@Sendable () -> Void)? = nil) { self.onUpload = onUpload }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        if totalBytesExpectedToSend > 0, totalBytesSent >= totalBytesExpectedToSend { onUpload?() }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         // Even 307/308 redirects must never forward image bytes or credentials.

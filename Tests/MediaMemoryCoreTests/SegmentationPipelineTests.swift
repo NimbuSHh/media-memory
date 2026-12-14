@@ -737,7 +737,7 @@ final class SegmentationPipelineTests: XCTestCase {
         XCTAssertFalse(try retired.step())
 
         try await database.reconcileDescribeJobs()
-        try await commitDescription(database: database, target: indexTarget(try await database.claimNextDescribeJob()))
+        try await Self.commitDescription(database: database, target: indexTarget(try await database.claimNextDescribeJob()))
 
         // A recipe update must requeue only the live generation, even though
         // the retained rollback generation still contains old embeddings.
@@ -752,7 +752,7 @@ final class SegmentationPipelineTests: XCTestCase {
             inputVersion: "pipeline-v2"
         )
         try await database.reconcileDescribeJobs()
-        try await commitDescription(database: database, target: indexTarget(try await database.claimNextDescribeJob()))
+        try await Self.commitDescription(database: database, target: indexTarget(try await database.claimNextDescribeJob()))
         try await database.retryFailedJobs(kind: .indexSegment)
         try await database.retryFailedJobs(kind: .describeSegment)
         let obsoletePending = try inspection.prepare(
@@ -800,7 +800,7 @@ final class SegmentationPipelineTests: XCTestCase {
         try await database.reconcileIndexJobs(embeddingModelID: "embedding-model", inputVersion: "pipeline-v1")
         try await commitIndex(database: database, target: indexTarget(try await database.claimNextIndexJob()), text: "original")
         try await database.reconcileDescribeJobs()
-        try await commitDescription(database: database, target: indexTarget(try await database.claimNextDescribeJob()))
+        try await Self.commitDescription(database: database, target: indexTarget(try await database.claimNextDescribeJob()))
         _ = try await database.reconcileSegmentationJobs(algorithmVersion: "generation-3")
         let replacement = try segmentationTarget(try await database.claimNextSegmentationJob())
         try await database.commitSegmentation(
@@ -862,6 +862,218 @@ final class SegmentationPipelineTests: XCTestCase {
         XCTAssertEqual(nextDescription, .idle, "完成的暂存描述不能因 missingSegment 原地重试")
         let activated = try await database.activateReadySegmentation(assetID: original.asset.id)
         XCTAssertFalse(activated, "还有一段未建库，搜索切代仍应等待")
+    }
+
+    private func prepareDescriptions(
+        _ database: MediaDatabase, count: Int
+    ) async throws -> AssetSegmentationTarget {
+        let job = try segmentationTarget(try await database.claimNextSegmentationJob())
+        let size = Int64(10_000 / count)
+        try await database.commitSegmentation(
+            claim: job.job.claimToken, assetID: job.asset.id,
+            sourceFingerprint: job.asset.fingerprint, algorithmVersion: "semantic-test",
+            parametersJSON: "{\"algorithm_version\":\"semantic-test\"}",
+            segments: (0..<count).map { .init(startMS: Int64($0) * size, endMS: Int64($0 + 1) * size) }
+        )
+        for _ in 0..<count {
+            let target = try indexTarget(try await database.claimNextIndexJob())
+            try await commitIndex(database: database, target: target, text: "evidence")
+        }
+        _ = try await database.activateReadySegmentation(assetID: job.asset.id)
+        return job
+    }
+
+    private func queueFixture(_ directory: URL, files: [String]) async throws -> MediaDatabase {
+        let database = try MediaDatabase(url: directory.appending(path: "queue.sqlite"))
+        let root = try await database.addLibraryRoot(path: directory.path, bookmark: Data([1]))
+        let assets = try files.map { name in
+            let url = directory.appending(path: name)
+            try Data(repeating: 7, count: 1_024).write(to: url)
+            let snapshot = try FileFingerprint.snapshot(for: url)
+            return scannedAsset(
+                path: url.path, durationMS: 10_000,
+                fingerprint: try FileFingerprint.lightFingerprint(for: url, snapshot: snapshot)
+            )
+        }
+        try await database.applyScan(
+            rootID: root.id,
+            result: .init(assets: assets, unstableFileCount: 0, skippedFileCount: 0, errors: [])
+        )
+        _ = try await database.reconcileSegmentationJobs(algorithmVersion: "semantic-test")
+        return database
+    }
+
+    func testSerialDescriptionReleasesSourceButHoldsBackNextModelUntilCancellation() async throws {
+        let temporary = try SegmentationTemporaryDirectory()
+        let database = try await queueFixture(temporary.url, files: ["a.mp4", "b.mp4"])
+        let cache = LocalSourceCache(workRoot: temporary.url, minimumFreeBytes: 0, availableCapacity: { _ in 100_000_000 })
+        let first = try await prepareDescriptions(database, count: 1)
+        let probe = DescriptionProbe()
+        let queue = DescriptionQueue(
+            database: database, sourceCache: cache, concurrency: 1,
+            canAdvance: { (try? await database.nextSourceForPrefetch(after: $0)) != nil }
+        ) { target, ready in
+            _ = try await cache.localURL(for: target.asset)
+            try await ready?()
+            try await probe.wait()
+        }
+        let drain = Task { try await queue.runPreparedQueue(onEvent: { _ in }) }
+        defer { drain.cancel() }
+        try await probe.waitForCount(1)
+        let held = await cache.cachedAssetID()
+        XCTAssertNil(held)
+        let second = try await prepareDescriptions(database, count: 1)
+        XCTAssertNotEqual(second.asset.id, first.asset.id)
+        _ = try await cache.localURL(for: second.asset)
+        await queue.notifyNewEvidence()
+        let gate = cache.serialDescription
+        let acquired = await gate.acquireIfIdle()
+        XCTAssertFalse(acquired)
+        let active = try await database.describeProgress()
+        XCTAssertEqual(active.running, 1)
+        drain.cancel()
+        do { _ = try await drain.value; XCTFail("Expected cancellation") } catch is CancellationError {}
+        let released = await gate.acquireIfIdle()
+        XCTAssertTrue(released)
+        if released { await gate.release() }
+        let final = try await database.describeProgress()
+        XCTAssertEqual(final.pending, 2)
+        XCTAssertEqual(final.running, 0)
+        XCTAssertEqual(final.failed, 0)
+    }
+
+    func testParallelDescriptionsCanAdvanceSourceAndWakeBeforeFirstResponse() async throws {
+        let temporary = try SegmentationTemporaryDirectory()
+        let database = try await queueFixture(temporary.url, files: ["a.mp4", "b.mp4"])
+        let cache = LocalSourceCache(workRoot: temporary.url, minimumFreeBytes: 0, availableCapacity: { _ in 1_000_000 })
+        let first = try await prepareDescriptions(database, count: 1)
+        let probe = DescriptionProbe()
+        let queue = DescriptionQueue(database: database, sourceCache: cache, concurrency: 2) { target, ready in
+            _ = try await cache.localURL(for: target.asset)
+            try await ready?()
+            try await probe.wait()
+            try await Self.commitDescription(database: database, target: target)
+        }
+        let drain = Task { try await queue.runPreparedQueue() }
+        defer { drain.cancel() }
+        try await probe.waitForCount(1)
+        let hasWork = try await database.hasActiveProcessingWork(
+            assetID: first.asset.id, requiresEvidence: true, requiresDescriptions: true
+        )
+        let held = await cache.cachedAssetID()
+        XCTAssertTrue(hasWork)
+        XCTAssertNil(held)
+        let second = try await prepareDescriptions(database, count: 1)
+        XCTAssertNotEqual(second.asset.id, first.asset.id)
+        await queue.notifyNewEvidence()
+        try await probe.waitForCount(2)
+        let running = try await database.describeProgress()
+        XCTAssertEqual(running.running, 2)
+        await probe.unblock()
+        let result = try await drain.value
+        XCTAssertEqual(result, .init(succeeded: 2, failed: 0))
+    }
+
+    func testDescriptionLimitCancellationAndIsolatedFailure() async throws {
+        let temporary = try SegmentationTemporaryDirectory()
+        let database = try await queueFixture(temporary.url, files: ["a.mp4"])
+        let cache = LocalSourceCache(workRoot: temporary.url, minimumFreeBytes: 0, availableCapacity: { _ in 1_000_000 })
+        let asset = try await prepareDescriptions(database, count: 5).asset
+        let probe = DescriptionProbe()
+        let queue = DescriptionQueue(database: database, sourceCache: cache, concurrency: 2) { target, ready in
+            _ = try await cache.localURL(for: target.asset)
+            try await ready?()
+            try await probe.wait()
+            if target.segment.ordinal == 1 { throw CocoaError(.formatting) }
+            try await Self.commitDescription(database: database, target: target)
+        }
+        let drain = Task { try await queue.runPreparedQueue() }
+        defer { drain.cancel() }
+        try await probe.waitForCount(2)
+        let inflight = try await database.describeProgress()
+        XCTAssertEqual(inflight.running, 2)
+        XCTAssertEqual(inflight.pending, 3)
+        let held = await cache.cachedAssetID()
+        XCTAssertEqual(held, asset.id)
+        drain.cancel()
+        do {
+            _ = try await drain.value
+            XCTFail("Expected cancelled drain")
+        } catch is CancellationError {}
+        let pending = try await database.describeProgress()
+        XCTAssertEqual(pending.running, 0)
+        XCTAssertEqual(pending.pending, 5)
+        XCTAssertEqual(pending.failed, 0)
+        await probe.unblock()
+        let result = try await queue.runPreparedQueue()
+        XCTAssertEqual(result, .init(succeeded: 4, failed: 1))
+        let serial = DescriptionQueue(database: database, sourceCache: cache, concurrency: 1) { target, ready in
+            XCTAssertNil(ready)
+            try await Self.commitDescription(database: database, target: target)
+        }
+        _ = try await serial.retryFailed()
+        let retry = try await serial.runPreparedQueue()
+        XCTAssertEqual(retry, .init(succeeded: 1, failed: 0))
+    }
+
+    func testChangingDescriptionLimitWhileRunningDoesNotCancelClaims() async throws {
+        let temporary = try SegmentationTemporaryDirectory()
+        let database = try await queueFixture(temporary.url, files: ["a.mp4"])
+        _ = try await prepareDescriptions(database, count: 5)
+        let probe = DescriptionProbe()
+        let queue = DescriptionQueue(
+            database: database, sourceCache: .init(workRoot: temporary.url), concurrency: 1
+        ) { target, ready in
+            try await ready?()
+            try await probe.wait()
+            try await Self.commitDescription(database: database, target: target)
+        }
+        let drain = Task { try await queue.runPreparedQueue() }
+        defer { drain.cancel() }
+        try await probe.waitForCount(1)
+        await queue.setConcurrency(4)
+        try await probe.waitForCount(4)
+        await queue.setConcurrency(1)
+        let stillRunning = try await database.describeProgress()
+        XCTAssertEqual(stillRunning.running, 4)
+        XCTAssertEqual(stillRunning.pending, 1)
+        await probe.unblock()
+        let result = try await drain.value
+        XCTAssertEqual(result, .init(succeeded: 5, failed: 0))
+    }
+
+    func testOfflineSourceParksParallelDescriptionsAndReturnsAllClaims() async throws {
+        let temporary = try SegmentationTemporaryDirectory()
+        let database = try await queueFixture(temporary.url, files: ["a.mp4"])
+        _ = try await prepareDescriptions(database, count: 5)
+        let queue = DescriptionQueue(
+            database: database, sourceCache: .init(workRoot: temporary.url), concurrency: 2
+        ) { target, _ in
+            throw SourceUnavailableError(rootID: target.asset.rootID, underlying: CocoaError(.fileNoSuchFile))
+        }
+        let result = try await queue.runPreparedQueue()
+        XCTAssertEqual(result, .init(succeeded: 0, failed: 0))
+        let progress = try await database.describeProgress()
+        XCTAssertEqual(progress.pending, 5)
+        XCTAssertEqual(progress.running, 0)
+        XCTAssertEqual(progress.failed, 0)
+    }
+
+    private actor DescriptionProbe {
+        private var count = 0
+        private var blocked = true
+        func wait() async throws {
+            count += 1
+            while blocked { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        func unblock() { blocked = false }
+        func waitForCount(_ n: Int) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+            while count < n {
+                guard ContinuousClock.now < deadline else { throw CocoaError(.coderValueNotFound) }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
     }
 
     private func scannedAsset(
@@ -944,7 +1156,7 @@ final class SegmentationPipelineTests: XCTestCase {
         )
     }
 
-    private func commitDescription(database: MediaDatabase, target: SegmentIndexTarget) async throws {
+    private static func commitDescription(database: MediaDatabase, target: SegmentIndexTarget) async throws {
         try await database.commitDescription(
             claim: target.job.claimToken,
             segmentID: target.segment.id,

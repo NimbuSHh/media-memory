@@ -4,6 +4,21 @@ import Security
 import XCTest
 
 final class ModelConfigurationTests: XCTestCase {
+    func testDescriptionConcurrencyIsBoundedAndDoesNotChangeModelIdentity() throws {
+        let config = try ModelConfiguration.loadDefault()
+        let encoded = try JSONEncoder().encode(config)
+        var raw = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        for width: Int? in [nil, -4, 1, 2, 3, 4, 99] {
+            raw["descriptionConcurrency"] = width
+            let data = try JSONSerialization.data(withJSONObject: raw)
+            let value = try JSONDecoder().decode(ModelConfiguration.self, from: data)
+            XCTAssertEqual(value.descriptionConcurrency, min(4, max(1, width ?? 1)))
+            XCTAssertEqual(value.description.derivationID, config.description.derivationID)
+            let roundtrip = try JSONDecoder().decode(ModelConfiguration.self, from: JSONEncoder().encode(value))
+            XCTAssertEqual(roundtrip.descriptionConcurrency, value.descriptionConcurrency)
+        }
+    }
+
     func testBundledConfigurationMatchesCurrentProductionChain() throws {
         let configuration = try ModelConfiguration.loadDefault()
 

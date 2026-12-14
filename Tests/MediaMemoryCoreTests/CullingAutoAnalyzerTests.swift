@@ -197,6 +197,32 @@ final class CullingAutoAnalyzerTests: XCTestCase, @unchecked Sendable {
         catch { XCTAssertTrue(error is CancellationError) }
     }
 
+    func testRawCalibrationWithoutUploadCallbackFallsBackAndCancellationDrainsTheChild() async throws {
+        let session = makeSession()
+        defer { session.invalidateAndCancel() }
+        let input = CullingAnalysisInput(asset: asset(), url: URL(fileURLWithPath: "/synthetic.jpg"))
+        let photos = [CullingAutoAnalyzer.BatchEvidence(input: input, jpeg: Data(), hash: nil,
+            variance: nil, coverage: "", isRaw: true)]
+        let (completion, predictions) = try await CullingAutoAnalyzer.calibratedCompletion(request: request("ok"),
+            modelID: "alias", session: session, evidence: photos, inspector: .shared, overlap: true)
+        XCTAssertEqual(completion.text, "{\"grade\":4}")
+        XCTAssertTrue(predictions.values.isEmpty)
+        let pending = request("pending")
+        let task = Task {
+            try await CullingAutoAnalyzer.calibratedCompletion(request: pending, modelID: "alias", session: session,
+                evidence: photos, inspector: .shared, overlap: true)
+        }
+        try await Task.sleep(for: .milliseconds(10))
+        task.cancel()
+        do { _ = try await task.value; XCTFail("Cancelled request returned a prediction") }
+        catch is CancellationError { }
+        do {
+            _ = try await CullingAutoAnalyzer.calibratedCompletion(request: request("unauthorized"),
+                modelID: "alias", session: session, evidence: photos, inspector: .shared, overlap: true)
+            XCTFail("A rejected request cannot become a rating")
+        } catch CullingAutoAnalysisError.unauthorized { }
+    }
+
     func testRedirectPolicyNeverForwardsImageBodyOrBearer() {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }

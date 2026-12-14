@@ -1,22 +1,42 @@
 import Foundation
 
+/// Consistent live projection. Superseded journals remain accessible through loadComparisonRuns.
+public struct CullingSelectionSnapshot: Sendable {
+    public let batch: CullingBatch
+    public let selection: CullingSelectionState
+    public let grouping: CullingGroupingSnapshot?
+    public let runs: [CullingStoredComparisonRun]
+}
+
 extension CullingStore {
     public func loadSelectionState(batchID: String) throws -> CullingSelectionState {
-        let batch = try materialize(requiredBatch(batchID))
+        // Also called inside decision transactions.
+        try selectionSnapshot(batchID: batchID).selection
+    }
+
+    public func loadSelectionSnapshot(batchID: String) throws -> CullingSelectionSnapshot {
+        try connection.inReadTransaction { try selectionSnapshot(batchID: batchID) }
+    }
+
+    private func selectionSnapshot(batchID: String) throws -> CullingSelectionSnapshot {
+        var epochs = [String: Int64]()
+        let batch = try materialize(requiredBatch(batchID)) { epochs[$0] = $1 }
         let records = try selectionRecords(batchID: batchID)
         let control = try comparisonControl(batchID: batchID)
-        let runs = try loadComparisonRuns(batchID: batchID).filter {
-            !$0.foreground && $0.status != .stale && $0.constraintRevision == control.constraintRevision
-                && (try? validateComparisonSources($0)) != nil
-        }
         let partitions = try loadFixedPartitions(batchID: batchID).partitions
         var partitionByID: [String: String] = [:]
-        let fingerprints = Dictionary(uniqueKeysWithValues: batch.items.map { ($0.id, $0.asset.fingerprint) })
+        let byID = Dictionary(uniqueKeysWithValues: batch.items.map { ($0.id, $0) })
+        let live = try comparisonRuns(batchID: batchID, matching: .current)
+        let runs = live.filter { run in
+            !run.foreground && run.constraintRevision == control.constraintRevision
+                && run.sourceFingerprints.allSatisfy { id, fingerprint in
+                    byID[id]?.asset.fingerprint == fingerprint && epochs[id] == run.analysisEpochs[id]
+                }
+        }
         for partition in partitions {
-            for (id, fingerprint) in partition.members where fingerprints[id] == fingerprint { partitionByID[id] = partition.id }
+            for (id, fingerprint) in partition.members where byID[id]?.asset.fingerprint == fingerprint { partitionByID[id] = partition.id }
         }
         let snapshot = try loadGroupingSnapshot(batchID: batchID)
-        let byID = Dictionary(uniqueKeysWithValues: batch.items.map { ($0.id, $0) })
         var order = snapshot?.orderedAssetIDs.filter { byID[$0] != nil } ?? []
         let known = Set(order)
         order += batch.items.map(\.id).filter { !known.contains($0) }
@@ -26,7 +46,9 @@ extension CullingStore {
             automaticAlternativesEnabled: control.automaticSuggestionsEnabled && control.automaticAlternativesEnabled,
             fixedPartitionByID: partitionByID, controlRevision: control.revision,
             comparisonConflictIDs: comparisonEvidence.conflictIDs)
-        return CullingSelectionState(records: records, evaluation: evaluation, control: control)
+        return CullingSelectionSnapshot(batch: batch,
+            selection: .init(records: records, evaluation: evaluation, control: control),
+            grouping: snapshot, runs: live)
     }
 
     public func applySelection(batchID: String, targets: [CullingSelectionTarget], override: CullingSelectionOverride,
@@ -161,10 +183,8 @@ extension CullingStore {
                                    sourceFingerprints: [String: String], inputRevision: String, payload: Data,
                                    requestLimit: Int, foreground: Bool, explicitBudget: Bool = false,
                                    expectedConstraintRevision: Int64) throws -> CullingStoredComparisonRun {
-        guard !runID.isEmpty, !scopeID.isEmpty, !inputRevision.isEmpty, (2...60).contains(sourceFingerprints.count),
-              (1...64).contains(requestLimit), payload.count <= 4 * 1_024 * 1_024 else {
-            throw CullingSelectionError.invalidOperation("比较范围或预算不合法。")
-        }
+        try validateRunInput(runID: runID, scopeID: scopeID, inputRevision: inputRevision,
+                             count: sourceFingerprints.count, requestLimit: requestLimit, bytes: payload.count)
         return try connection.inTransaction {
             let batch = try requiredBatch(batchID)
             let control = try comparisonControl(batchID: batchID)
@@ -174,36 +194,107 @@ extension CullingStore {
                       existing.inputRevision == inputRevision else { throw CullingSelectionError.invalidOperation("运行编号已使用。") }
                 return existing
             }
-            let usesBatchBudget = !foreground && !explicitBudget
-            if usesBatchBudget, !control.automaticSuggestionsEnabled { throw CullingSelectionError.staleRun }
-            var epochs: [String: Int64] = [:]
-            for (id, fingerprint) in sourceFingerprints {
-                guard batch.assetIDs.contains(id) else { throw CullingStoreError.notInBatch(id) }
-                guard let asset = try assetRecord(id), asset.snapshot.fingerprint == fingerprint else { throw CullingStoreError.sourceChanged(id) }
-                epochs[id] = try analysisEpoch(assetID: id)
-            }
             try invalidateComparisonRuns(batchID: batchID, sources: nil, status: .stale,
                                          reason: "superseded", scopeID: scopeID)
-            let reserved = try reservedComparisonRequests(batchID: batchID, budgetEpoch: control.budgetEpoch)
-            let exhausted = usesBatchBudget && (control.usedRequests + requestLimit > control.requestLimit
-                || control.activeSeconds >= control.timeLimitSeconds)
-            let waiting = usesBatchBudget && !exhausted && control.usedRequests + reserved + requestLimit > control.requestLimit
-            let now = Date()
-            let run = CullingStoredComparisonRun(id: runID, batchID: batchID, scopeID: scopeID,
-                sourceFingerprints: sourceFingerprints, analysisEpochs: epochs, inputRevision: inputRevision,
-                constraintRevision: control.constraintRevision, generation: 1,
-                status: exhausted ? .partial : .queued, reason: exhausted ? "budgetExhausted" : waiting ? "waitingBudgetReservation" : nil,
-                payload: payload, requestLimit: requestLimit, usedRequests: 0, foreground: foreground,
-                budgetSource: usesBatchBudget ? .batch : .explicit, budgetEpoch: control.budgetEpoch, pendingRequestID: nil, activeSeconds: 0,
-                timeLimitSeconds: sourceFingerprints.count > 6 ? 900 : 300, edges: [], preferredIDs: [],
-                createdAt: now, updatedAt: now)
-            try putComparisonRun(run)
-            return run
+            return try insertComparisonRun(batchID: batchID, members: Set(batch.assetIDs), control: control,
+                reserved: reservedComparisonRequests(batchID: batchID, budgetEpoch: control.budgetEpoch),
+                runID: runID, scopeID: scopeID, sourceFingerprints: sourceFingerprints, inputRevision: inputRevision,
+                payload: payload, requestLimit: requestLimit, foreground: foreground, explicitBudget: explicitBudget)
         }
     }
 
+    /// Reserve in the same order as single inserts. No model dispatch takes place in this transaction.
+    package func enqueueAutomaticComparisons(batchID: String, scopes: [CullingGroupingScope],
+                                            expectedConstraintRevision: Int64) throws -> [CullingStoredComparisonRun] {
+        try Task.checkCancellation()
+        return try connection.inTransaction {
+            let members = Set(try requiredBatch(batchID).assetIDs)
+            let control = try comparisonControl(batchID: batchID)
+            guard control.constraintRevision == expectedConstraintRevision else { throw CullingSelectionError.staleConstraints }
+            guard control.automaticSuggestionsEnabled else { throw CullingSelectionError.staleRun }
+            let live = try comparisonRuns(batchID: batchID, matching: .current)
+            var reserved = reservedComparisonRequests(live, budgetEpoch: control.budgetEpoch)
+            let existing = Dictionary(grouping: live, by: \.scopeID)
+            var inserted = [CullingStoredComparisonRun]()
+            var seen = Set<String>()
+            for scope in scopes {
+                try Task.checkCancellation()
+                guard seen.insert(scope.id).inserted, control.deferredScopeRevisions[scope.id] != scope.revision else { continue }
+                let previous = existing[scope.id] ?? []
+                if previous.contains(where: { $0.inputRevision == scope.revision }) { continue }
+                for old in previous { try invalidateComparisonRun(old, status: .stale, reason: "superseded") }
+                reserved -= reservedComparisonRequests(previous, budgetEpoch: control.budgetEpoch)
+                let run = try CullingComparisonRun(scopeID: scope.id, scopeRevision: scope.revision, memberIDs: scope.memberIDs,
+                    sourceFingerprints: scope.sourceFingerprints, constraintRevision: control.constraintRevision,
+                    verifyAlternatives: control.automaticAlternativesEnabled)
+                let payload = try JSONEncoder().encode(run)
+                try validateRunInput(runID: run.id, scopeID: scope.id, inputRevision: scope.revision,
+                                     count: run.sourceFingerprints.count, requestLimit: run.budget, bytes: payload.count)
+                let stored = try insertComparisonRun(batchID: batchID, members: members, control: control, reserved: reserved,
+                    runID: run.id, scopeID: scope.id, sourceFingerprints: run.sourceFingerprints, inputRevision: scope.revision,
+                    payload: payload, requestLimit: run.budget, foreground: false, explicitBudget: false)
+                reserved += reservedComparisonRequests([stored], budgetEpoch: control.budgetEpoch)
+                inserted.append(stored)
+            }
+            if !inserted.isEmpty { try invalidateSelectionState(batchID: batchID) }
+            try Task.checkCancellation()
+            return inserted
+        }
+    }
+
+    private func validateRunInput(runID: String, scopeID: String, inputRevision: String,
+                                  count: Int, requestLimit: Int, bytes: Int) throws {
+        guard !runID.isEmpty, !scopeID.isEmpty, !inputRevision.isEmpty, (2...60).contains(count),
+              (1...64).contains(requestLimit), bytes <= 4 * 1_024 * 1_024 else {
+            throw CullingSelectionError.invalidOperation("比较范围或预算不合法。")
+        }
+    }
+
+    private func insertComparisonRun(batchID: String, members: Set<String>, control: CullingComparisonControl,
+                                     reserved: Int, runID: String, scopeID: String, sourceFingerprints: [String: String],
+                                     inputRevision: String, payload: Data, requestLimit: Int, foreground: Bool,
+                                     explicitBudget: Bool) throws -> CullingStoredComparisonRun {
+        let usesBatchBudget = !foreground && !explicitBudget
+        if usesBatchBudget, !control.automaticSuggestionsEnabled { throw CullingSelectionError.staleRun }
+        var epochs: [String: Int64] = [:]
+        for (id, fingerprint) in sourceFingerprints {
+            guard members.contains(id) else { throw CullingStoreError.notInBatch(id) }
+            guard let asset = try assetRecord(id), asset.snapshot.fingerprint == fingerprint else { throw CullingStoreError.sourceChanged(id) }
+            epochs[id] = try analysisEpoch(assetID: id)
+        }
+        let exhausted = usesBatchBudget && (control.usedRequests + requestLimit > control.requestLimit
+            || control.activeSeconds >= control.timeLimitSeconds)
+        let waiting = usesBatchBudget && !exhausted && control.usedRequests + reserved + requestLimit > control.requestLimit
+        let now = Date()
+        let run = CullingStoredComparisonRun(id: runID, batchID: batchID, scopeID: scopeID,
+            sourceFingerprints: sourceFingerprints, analysisEpochs: epochs, inputRevision: inputRevision,
+            constraintRevision: control.constraintRevision, generation: 1,
+            status: exhausted ? .partial : .queued, reason: exhausted ? "budgetExhausted" : waiting ? "waitingBudgetReservation" : nil,
+            payload: payload, requestLimit: requestLimit, usedRequests: 0, foreground: foreground,
+            budgetSource: usesBatchBudget ? .batch : .explicit, budgetEpoch: control.budgetEpoch, pendingRequestID: nil, activeSeconds: 0,
+            timeLimitSeconds: sourceFingerprints.count > 6 ? 900 : 300, edges: [], preferredIDs: [],
+            createdAt: now, updatedAt: now)
+        try putComparisonRun(run)
+        return run
+    }
+
     public func loadComparisonRuns(batchID: String) throws -> [CullingStoredComparisonRun] {
-        let statement = try connection.prepare("SELECT payload FROM culling_comparison_run WHERE batch_id = ? ORDER BY created_at, run_id")
+        try comparisonRuns(batchID: batchID, matching: .all)
+    }
+
+    package func pausedComparisonRuns(batchID: String) throws -> [CullingStoredComparisonRun] {
+        try comparisonRuns(batchID: batchID, matching: .paused)
+    }
+
+    enum RunFilter: String {
+        case all = ""
+        case current = "AND status <> 'stale'"
+        case reserving = "AND status IN ('queued','running')"
+        case paused = "AND status = 'paused'"
+    }
+
+    func comparisonRuns(batchID: String, matching filter: RunFilter) throws -> [CullingStoredComparisonRun] {
+        let statement = try connection.prepare("SELECT payload FROM culling_comparison_run WHERE batch_id = ? \(filter.rawValue) ORDER BY created_at, run_id")
         try statement.bind(.text(batchID), at: 1)
         var result: [CullingStoredComparisonRun] = []
         while try statement.step() { result.append(try decode(statement.blob(at: 0))) }
@@ -213,13 +304,18 @@ extension CullingStore {
     /// Claims waiting reservations before a driver selects work. Merely waiting
     /// never spends a request; exhausted balances become an explicit terminal state.
     public func activateWaitingComparisonRuns(batchID: String) throws -> [CullingStoredComparisonRun] {
+        try activateWaitingComparisonRuns(batchID: batchID, includingStale: true)
+    }
+
+    package func activateWaitingComparisonRuns(batchID: String, includingStale: Bool) throws -> [CullingStoredComparisonRun] {
         try Task.checkCancellation()
         return try connection.inTransaction {
             _ = try requiredBatch(batchID)
             let control = try comparisonControl(batchID: batchID)
-            var reserved = try reservedComparisonRequests(batchID: batchID, budgetEpoch: control.budgetEpoch)
-            for var run in try loadComparisonRuns(batchID: batchID)
-                where run.status == .queued && run.reason == "waitingBudgetReservation" {
+            var runs = try comparisonRuns(batchID: batchID, matching: includingStale ? .all : .current)
+            var reserved = reservedComparisonRequests(runs, budgetEpoch: control.budgetEpoch)
+            for index in runs.indices where runs[index].status == .queued && runs[index].reason == "waitingBudgetReservation" {
+                var run = runs[index]
                 if (try? validateComparisonSources(run)) == nil || run.constraintRevision != control.constraintRevision {
                     run.generation += 1; run.status = .stale; run.reason = "sourceOrScopeChanged"
                     run.edges = []; run.preferredIDs = []
@@ -237,8 +333,10 @@ extension CullingStore {
                     } else { continue }
                 }
                 run.updatedAt = Date(); try putComparisonRun(run)
+                runs[index] = run
             }
-            return try loadComparisonRuns(batchID: batchID)
+            if !includingStale { runs.removeAll { $0.status == .stale } }
+            return runs
         }
     }
 
@@ -437,19 +535,25 @@ extension CullingStore {
 
     func invalidateComparisonRuns(batchID: String, sources: Set<String>?, status: CullingStoredComparisonStatus,
                                   reason: String, automaticOnly: Bool = false, scopeID: String? = nil) throws {
-        for var run in try loadComparisonRuns(batchID: batchID) {
+        for run in try comparisonRuns(batchID: batchID, matching: .current) {
             if automaticOnly && !run.usesBatchBudget { continue }
             if let sources, sources.isDisjoint(with: run.sourceFingerprints.keys) { continue }
             if let scopeID, run.scopeID != scopeID { continue }
             if run.status == .stale { continue }
             // Disabling background work does not invalidate already completed evidence.
             if status == .paused, !run.status.reservesBudget { continue }
-            try interruptPendingComparisonRequest(run)
-            run.generation += 1; run.status = status; run.reason = reason; run.pendingRequestID = nil; run.updatedAt = Date()
-            if status == .stale { run.edges = []; run.preferredIDs = [] }
-            try putComparisonRun(run)
+            try invalidateComparisonRun(run, status: status, reason: reason)
         }
         try invalidateSelectionState(batchID: batchID)
+    }
+
+    func invalidateComparisonRun(_ original: CullingStoredComparisonRun, status: CullingStoredComparisonStatus,
+                                 reason: String) throws {
+        var run = original
+        try interruptPendingComparisonRequest(run)
+        run.generation += 1; run.status = status; run.reason = reason; run.pendingRequestID = nil; run.updatedAt = Date()
+        if status == .stale { run.edges = []; run.preferredIDs = [] }
+        try putComparisonRun(run)
     }
 
     func comparisonControl(batchID: String) throws -> CullingComparisonControl {
@@ -495,7 +599,7 @@ extension CullingStore {
         try statement.bind(.text(kind), at: 4); try statement.bind(.blob(JSONEncoder().encode(value)), at: 5); _ = try statement.step()
     }
 
-    func comparisonRun(_ id: String) throws -> CullingStoredComparisonRun? {
+    package func comparisonRun(_ id: String) throws -> CullingStoredComparisonRun? {
         let statement = try connection.prepare("SELECT payload FROM culling_comparison_run WHERE run_id = ?")
         try statement.bind(.text(id), at: 1)
         return try statement.step() ? decode(statement.blob(at: 0)) : nil
@@ -513,6 +617,7 @@ extension CullingStore {
     /// Independent value or an opposing direct observation in another still-valid
     /// scope vetoes automatic replacement. Silence about a pair supplies no vote.
     func nonconflictingComparisonEdges(_ storedRuns: [CullingStoredComparisonRun]) -> (edges: [CullingReplacementEdge], conflictIDs: [String]) {
+        guard storedRuns.contains(where: { !$0.edges.isEmpty }) else { return ([], []) }
         let decoded: [(CullingStoredComparisonRun, CullingComparisonRun, [CullingComparisonRecord])] = storedRuns.compactMap { stored in
             guard let run = try? JSONDecoder().decode(CullingComparisonRun.self, from: stored.payload),
                   run.id == stored.id, run.scopeID == stored.scopeID,
@@ -571,7 +676,10 @@ extension CullingStore {
         try query.bind(.integer(run.generation), at: 3); _ = try query.step()
     }
     func reservedComparisonRequests(batchID: String, budgetEpoch: String) throws -> Int {
-        try loadComparisonRuns(batchID: batchID).filter { $0.usesBatchBudget && $0.budgetEpoch == budgetEpoch && $0.status.reservesBudget && $0.reason != "waitingBudgetReservation" }
+        reservedComparisonRequests(try comparisonRuns(batchID: batchID, matching: .reserving), budgetEpoch: budgetEpoch)
+    }
+    private func reservedComparisonRequests(_ runs: [CullingStoredComparisonRun], budgetEpoch: String) -> Int {
+        runs.filter { $0.usesBatchBudget && $0.budgetEpoch == budgetEpoch && $0.status.reservesBudget && $0.reason != "waitingBudgetReservation" }
             .reduce(0) { $0 + max(0, $1.requestLimit - $1.usedRequests) }
     }
 }

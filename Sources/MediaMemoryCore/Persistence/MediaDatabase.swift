@@ -166,6 +166,13 @@ public actor MediaDatabase {
         _ = try statement.step()
     }
 
+    /// A new export cannot prove a move or deletion elsewhere in the root.
+    public func applyExportScan(rootID: String, result: MediaScanResult) throws {
+        try connection.inTransaction {
+            try applyScannedAssets(result.assets, rootID: rootID, allowMoves: false, seenAt: Date())
+        }
+    }
+
     public func applyScan(rootID: String, result: MediaScanResult, scannedAt: Date = Date()) throws {
         try connection.inTransaction {
             if result.isAuthoritativeComplete {
@@ -860,6 +867,7 @@ public actor MediaDatabase {
         _ assets: [ScannedMediaAsset],
         rootID: String,
         preservingPaths: Set<String> = [],
+        allowMoves: Bool = true,
         seenAt: Date
     ) throws {
         guard !assets.isEmpty else { return }
@@ -887,7 +895,7 @@ public actor MediaDatabase {
                 firstSeenAt: Date(timeIntervalSince1970: query.real(at: 5))
             )
             byPath[relativePath] = existing
-            if let identifier = existing.fileIdentifier, !identifier.isEmpty {
+            if allowMoves, let identifier = existing.fileIdentifier, !identifier.isEmpty {
                 byIdentifier[identifier, default: []].append(existing)
             }
         }

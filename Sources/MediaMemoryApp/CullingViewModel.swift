@@ -73,11 +73,18 @@ final class CullingViewModel: ObservableObject {
     @Published var groupingSnapshot: CullingGroupingSnapshot?
     @Published var groupingProgress: String?
     @Published var comparisonRuns: [CullingStoredComparisonRun] = [] {
-        didSet { decodedComparisonRuns = Dictionary(uniqueKeysWithValues: comparisonRuns.compactMap { stored in
-            (try? JSONDecoder().decode(CullingComparisonRun.self, from: stored.payload)).map { (stored.id, $0) }
-        }) }
+        didSet {
+            // Payloads may change without a generation bump. Keep only exact matches.
+            var current: [String: (payload: Data, run: CullingComparisonRun)] = [:]
+            for stored in comparisonRuns where stored.status != .stale {
+                if let cached = decodedComparisonRuns[stored.id], cached.payload == stored.payload {
+                    current[stored.id] = cached
+                }
+            }
+            decodedComparisonRuns = current
+        }
     }
-    var decodedComparisonRuns: [String: CullingComparisonRun] = [:]
+    var decodedComparisonRuns: [String: (payload: Data, run: CullingComparisonRun)] = [:]
     @Published var comparisonProgress: String?
     @Published var exportSnapshot: CullingExportSnapshot?
     @Published var preferenceState = CullingPreferenceState()
@@ -112,6 +119,7 @@ final class CullingViewModel: ObservableObject {
     var current: CullingItem? { batch?.items.first { $0.id == view.selectedAssetID } }
     var comparison: CullingItem? { batch?.items.first { $0.id == compareID } }
     var selectedItems: [CullingItem] {
+        guard !view.selectedAssetIDs.isEmpty else { return [] }
         let ids = Set(view.selectedAssetIDs)
         let items = mode == "grid" || view.filter == "groups" ? visibleItems : batch?.items ?? []
         return items.filter { ids.contains($0.id) }
@@ -194,7 +202,7 @@ final class CullingViewModel: ObservableObject {
     var comparisonChoiceCount: Int {
         let ids = Set(analysisScopeItems.map(\.id))
         return comparisonRuns.filter {
-            !ids.isDisjoint(with: $0.sourceFingerprints.keys) && comparisonRun($0)?.awaitsUserChoice == true
+            $0.status != .stale && !ids.isDisjoint(with: $0.sourceFingerprints.keys) && comparisonRun($0)?.awaitsUserChoice == true
         }.count
     }
     var analysisSummaryTitle: String {
@@ -259,7 +267,8 @@ final class CullingViewModel: ObservableObject {
         let priorComparison = compareID
         itemIndex = Dictionary(uniqueKeysWithValues: (batch?.items ?? []).map { ($0.id, $0) })
         if activeSimilarityGroupIndex == nil {
-            similarityGroups = groupingSnapshot?.groups.filter { $0.memberIDs.count > 1 }.map(\.memberIDs) ?? []
+            let groups = groupingSnapshot?.groups.filter { $0.memberIDs.count > 1 }.map(\.memberIDs) ?? []
+            if similarityGroups != groups { similarityGroups = groups }
         }
         groupIndexByID = Dictionary(uniqueKeysWithValues: similarityGroups.enumerated().flatMap { index, ids in ids.map { ($0, index) } })
         if view.similarityAnchorID != nil, activeSimilarityGroupIndex == nil {
@@ -314,7 +323,8 @@ final class CullingViewModel: ObservableObject {
         groupIndexByID[id]
     }
     var comparisonCandidates: [CullingItem] {
-        visibleItems.filter { $0.asset.mediaKind == .image && $0.id != current?.id }
+        let currentID = current?.id
+        return visibleItems.filter { $0.asset.mediaKind == .image && $0.id != currentID }
     }
     func showSimilarityGroups() {
         navigate { [weak self] in
@@ -356,7 +366,7 @@ final class CullingViewModel: ObservableObject {
     var comparisonCandidateIndex: Int? { comparisonCandidates.firstIndex { $0.id == compareID } }
     func moveComparison(_ step: Int) {
         let candidates = comparisonCandidates
-        guard let index = comparisonCandidateIndex, candidates.indices.contains(index + step) else { return }
+        guard let index = candidates.firstIndex(where: { $0.id == compareID }), candidates.indices.contains(index + step) else { return }
         setComparison(candidates[index + step].id)
     }
     var visibleItems: [CullingItem] {
@@ -365,12 +375,14 @@ final class CullingViewModel: ObservableObject {
             return matchingSimilarityGroupIndices.flatMap { items(inSimilarityGroup: $0) }
         }
         if view.filter == "manualComparison" { return manualComparisonIDs.compactMap { itemIndex[$0] } }
-        let scopeIDs = Set(analysisScopeItems.map(\.id))
+        let scopeIDs: Set<String> = ["waitingDetails", "analysisFailures", "unverifiable"].contains(view.filter)
+            ? Set(analysisScopeItems.map(\.id)) : []
         let selectedUseIDs = selectedUseIDSet
-        let needsAttentionIDs = attentionIDs
+        let needsAttentionIDs = view.filter == "attention" ? attentionIDs : []
         let groups = similarityGroups
-        let groupPositions = Dictionary(uniqueKeysWithValues: groups.enumerated().flatMap { gi, ids in ids.enumerated().map { ($0.element, (gi, $0.offset)) } })
-        let grouped = Set(groups.flatMap { $0 })
+        let groupPositions = view.sort == "group"
+            ? Dictionary(uniqueKeysWithValues: groups.enumerated().flatMap { gi, ids in ids.enumerated().map { ($0.element, (gi, $0.offset)) } }) : [:]
+        let grouped = view.filter == "independent" ? Set(groups.flatMap { $0 }) : []
         let result = (batch?.items ?? []).filter { item in
             // Result-state filters must remain exact even when the selected
             // item's status changes after an automatic save.
@@ -406,28 +418,28 @@ final class CullingViewModel: ObservableObject {
         }
         func ordered(_ lhs: CullingItem, _ rhs: CullingItem) -> Bool {
             let first: Bool
-            let nameOrder: Bool = {
+            func nameOrder() -> Bool {
                 let comparison = lhs.asset.relativePath.localizedStandardCompare(rhs.asset.relativePath)
                 return comparison == .orderedSame ? lhs.id < rhs.id : comparison == .orderedAscending
-            }()
+            }
             switch view.sort {
             case "capture":
                 let order = capturePositions
                 first = (order[lhs.id] ?? Int.max) < (order[rhs.id] ?? Int.max)
             case "grade":
                 let l = lhs.currentGrade ?? 0, r = rhs.currentGrade ?? 0
-                first = l == r ? nameOrder : l > r
+                first = l == r ? nameOrder() : l > r
             case "score":
                 let l = lhs.currentAutoReport?.comparableScore ?? -1
                 let r = rhs.currentAutoReport?.comparableScore ?? -1
-                first = l == r ? nameOrder : l > r
+                first = l == r ? nameOrder() : l > r
             case "group":
                 let l = groupPositions[lhs.id]?.0 ?? Int.max
                 let r = groupPositions[rhs.id]?.0 ?? Int.max
                 if l == r, l != Int.max {
                     first = (groupPositions[lhs.id]?.1 ?? 0) < (groupPositions[rhs.id]?.1 ?? 0)
-                } else { first = l == r ? nameOrder : l < r }
-            default: first = nameOrder
+                } else { first = l == r ? nameOrder() : l < r }
+            default: first = nameOrder()
             }
             return first
         }
@@ -451,7 +463,6 @@ final class CullingViewModel: ObservableObject {
             sourceAssets = try await sources?.reconcile(knownAssets: app.assets) ?? []
             try await store?.synchronizeAssets(allAssets)
             try await refresh()
-            updateGroups()
             let lastID = UserDefaults.standard.string(forKey: "culling.lastBatchID")
             if batch == nil, let latest = batches.first(where: { $0.id == lastID }) ?? batches.first, let full = try await store?.loadBatch(id: latest.id) { openBatch(full) }
             else if batch != nil { loadPreview(); startAutomaticAnalysis() }
@@ -465,7 +476,7 @@ final class CullingViewModel: ObservableObject {
             sourceAssets = try await sources?.reconcile(knownAssets: app?.assets ?? []) ?? sourceAssets
             try await store.synchronizeAssets(allAssets)
             try await refresh()
-            updateGroups(); startGrouping()
+            startGrouping()
             if old != current?.asset.fingerprint { loadPreview() }
             startAutomaticAnalysis()
         } catch { self.error = error.localizedDescription }
@@ -515,6 +526,16 @@ final class CullingViewModel: ObservableObject {
         }
     }
 
+    // Task-local IDs link asynchronous stages without including any media identifiers.
+    func cullingTask(_ stage: String, operation: @escaping @MainActor @Sendable () async -> Void) -> Task<Void, Never> {
+        let trace = PipelineTiming.newID()
+        return Task {
+            await PipelineTiming.$cullingID.withValue(trace) {
+                await PipelineTiming.measure(stage, id: trace) { await operation() }
+            }
+        }
+    }
+
     func openSources(_ urls: [URL], append: Bool) {
         guard let sources, let store, importTask == nil, !isBusy, !urls.isEmpty else { return }
         importBatchID = append ? batch?.id : nil
@@ -525,7 +546,7 @@ final class CullingViewModel: ObservableObject {
         let originalCount = append ? batch?.items.count ?? 0 : 0
         let known = allAssets
         importIssues = []; importProgress = "正在读取素材…"
-        importTask = Task { [weak self] in
+        importTask = cullingTask("culling_import") { [weak self] in
             guard let self else { return }
             defer {
                 self.importProgress = nil; self.importTask = nil
@@ -536,7 +557,9 @@ final class CullingViewModel: ObservableObject {
             do {
                 try await sources.open(urls, knownAssets: known) { [weak self] update in
                     guard let self else { throw CancellationError() }
-                    try await self.acceptImport(update, title: title, sources: sources, store: store)
+                    try await PipelineTiming.measure("culling_import_commit", id: PipelineTiming.cullingID) {
+                        try await self.acceptImport(update, title: title, sources: sources, store: store)
+                    }
                 }
                 let added = max(0, (self.batch?.items.count ?? 0) - originalCount)
                 self.notice = self.importBatchID == nil ? "没有找到可读取的照片或视频。" : added == 0 ? "这些素材已在当前选片中，读取状态已更新。" : "已添加 \(added) 项素材。"
@@ -549,8 +572,9 @@ final class CullingViewModel: ObservableObject {
     func acceptImport(_ update: CullingSourceCatalog.Update, title: String,
                               sources: CullingSourceCatalog, store: CullingStore) async throws {
         let previousFingerprint = current?.asset.fingerprint
+        let members = Dictionary(uniqueKeysWithValues: (batch?.items ?? []).map { ($0.id, $0.asset.fingerprint) })
         let changed = update.assets.filter { fresh in
-            batch?.items.contains { $0.id == fresh.id && $0.asset.fingerprint != fresh.fingerprint } == true
+            members[fresh.id].map { $0 != fresh.fingerprint } == true
         }
         sourceAssets = try await sources.reconcile(knownAssets: app?.assets ?? [])
         try await store.synchronizeAssets(allAssets)
@@ -560,12 +584,11 @@ final class CullingViewModel: ObservableObject {
         importProgress = "正在读取 \(update.completed)/\(update.total) · 已出现的素材可以开始选片"
         guard !update.assets.isEmpty else { return }
         if let id = importBatchID {
-            if update.assets.contains(where: { fresh in !((batch?.items ?? []).contains { $0.id == fresh.id }) }) {
+            if update.assets.contains(where: { members[$0.id] == nil }) {
                 view.automaticRunIDs = nil; persistView()
             }
-            _ = try await store.appendAssets(batchID: id, assets: update.assets)
+            try await store.appendImportedAssets(batchID: id, assets: update.assets)
             try await refresh()
-            updateGroups()
             startAutomaticAnalysis()
             if previousFingerprint != current?.asset.fingerprint || update.assets.contains(where: { $0.id == current?.id }) { loadPreview() }
         } else {
@@ -820,6 +843,12 @@ final class CullingViewModel: ObservableObject {
     }
 
     func authorized(_ item: CullingItem) async throws -> (MediaAssetRecord, URL) {
+        try await PipelineTiming.measure("culling_authorization", id: PipelineTiming.cullingID) {
+            try await resolveAuthorizedSource(item)
+        }
+    }
+
+    private func resolveAuthorizedSource(_ item: CullingItem) async throws -> (MediaAssetRecord, URL) {
         let pair: (MediaAssetRecord, URL)
         if let direct = try await sources?.authorizedSource(assetID: item.id) { pair = direct }
         else if let app { pair = try await app.authorizedCullingSource(assetID: item.id) }
@@ -1057,13 +1086,25 @@ final class CullingViewModel: ObservableObject {
 
     func refresh(analysisToken: UUID? = nil, expectedBatchID: String? = nil) async throws {
         guard let store else { return }
+        let id = batch?.id
         let latest = try await store.listBatchSummaries()
+        var snapshot: CullingSelectionSnapshot?
+        if let id, latest.contains(where: { $0.id == id }) {
+            snapshot = try await PipelineTiming.measure("culling_projection", id: PipelineTiming.cullingID) {
+                try await store.loadSelectionSnapshot(batchID: id)
+            }
+        }
+        guard batch?.id == id else { return }
         if let analysisToken {
             try Task.checkCancellation()
             guard analysisGeneration == analysisToken, batch?.id == expectedBatchID else { return }
         }
         batches = latest
-        if let id = batch?.id { batch = try await store.loadBatch(id: id); try await reloadSelection() }
+        if let snapshot {
+            batch = snapshot.batch
+            applySelectionSnapshot(snapshot)
+            PipelineTiming.mark("culling_view_published", id: PipelineTiming.cullingID)
+        } else if id != nil { batch = nil }
     }
 
     func finish() {
@@ -1202,8 +1243,11 @@ final class CullingViewModel: ObservableObject {
         guard item.asset.mediaKind == .image, isInitialAnalysisComplete(item) else { return false }
         // Older builds queued every 4/5-star photo with an informational marker.
         // Those markers are not evidence of a technical doubt.
-        return view.automaticDetailIDs.contains(item.id)
-            || item.currentAutoReport?.issues.contains { $0.code == "detail_review_pending" && $0.severity != "info" } == true
+        return view.automaticDetailIDs.contains(item.id) || hasPendingTechnicalReview(item)
+    }
+
+    private func hasPendingTechnicalReview(_ item: CullingItem) -> Bool {
+        item.currentAutoReport?.issues.contains { $0.code == "detail_review_pending" && $0.severity != "info" } == true
     }
 
     func isRunnable(_ item: CullingItem) -> Bool {
@@ -1215,19 +1259,36 @@ final class CullingViewModel: ObservableObject {
         var details: Bool
     }
 
+    // Mutating even an empty array publishes a full view-state change.
+    func clearAnalysisRequests(for id: String) {
+        if view.automaticReanalysisIDs.contains(id) { view.automaticReanalysisIDs.removeAll { $0 == id } }
+        if view.automaticDetailIDs.contains(id) { view.automaticDetailIDs.removeAll { $0 == id } }
+    }
+
     func nextAnalysisWork(preferDetails: Bool) -> AnalysisWork? {
-        let available = analysisScopeItems.filter { isRunnable($0) }
-        let initial = available.filter { needsInitialAnalysis($0) }
-        let details = available.filter { needsDetailAnalysis($0) }
-        let explicit = details.first { view.automaticDetailIDs.contains($0.id) }
-        let activeDetail = details.first { $0.id == view.selectedAssetID }
-        if let item = explicit ?? (preferDetails || initial.isEmpty ? (activeDetail ?? details.first) : nil) {
-            return AnalysisWork(ids: [item.id], details: true)
+        // Maintain only the next batch. Preserve explicit detail priority,
+        // active-item priority and the original order of all remaining photos.
+        var first: CullingItem?, active: CullingItem?
+        var firstDetail: String?, activeDetail: String?
+        var photos = [String]()
+        let explicit = Set(view.automaticDetailIDs)
+        for item in analysisScopeItems where item.isAvailable && failureMessage(item) == nil {
+            if needsInitialAnalysis(item) {
+                if first == nil { first = item }
+                if item.id == view.selectedAssetID { active = item }
+                if item.asset.mediaKind == .image, photos.count < CullingAutoAnalyzer.photoBatchSize { photos.append(item.id) }
+            } else if item.asset.mediaKind == .image {
+                if explicit.contains(item.id) { return AnalysisWork(ids: [item.id], details: true) }
+                guard hasPendingTechnicalReview(item) else { continue }
+                if firstDetail == nil { firstDetail = item.id }
+                if item.id == view.selectedAssetID { activeDetail = item.id }
+            }
         }
-        guard let first = initial.first(where: { $0.id == view.selectedAssetID }) ?? initial.first else { return nil }
-        if first.asset.mediaKind == .video { return AnalysisWork(ids: [first.id], details: false) }
-        let rest = initial.filter { $0.asset.mediaKind == .image && $0.id != first.id }
-        return AnalysisWork(ids: [first.id] + rest.prefix(CullingAutoAnalyzer.photoBatchSize - 1).map(\.id), details: false)
+        if preferDetails || first == nil, let id = activeDetail ?? firstDetail { return AnalysisWork(ids: [id], details: true) }
+        guard let item = active ?? first else { return nil }
+        if item.asset.mediaKind == .video { return AnalysisWork(ids: [item.id], details: false) }
+        let rest = photos.filter { $0 != item.id }.prefix(CullingAutoAnalyzer.photoBatchSize - 1)
+        return AnalysisWork(ids: [item.id] + rest, details: false)
     }
 
     func startAutomaticAnalysis() {
@@ -1238,7 +1299,7 @@ final class CullingViewModel: ObservableObject {
         let batchID = batch.id
         let token = UUID(); analysisGeneration = token
         let endpoint = app.configuration?.description
-        analysisTask = Task { [weak self] in
+        analysisTask = cullingTask("culling_analysis") { [weak self] in
             guard let self else { return }
             defer {
                 if self.analysisGeneration == token {
@@ -1317,13 +1378,14 @@ final class CullingViewModel: ObservableObject {
                                     consecutiveFailures += 1; continue
                                 }
                                 do {
-                                    try await store.saveAutomaticSuggestion(assetID: result.assetID, suggestion: suggestion,
-                                        verifiedSourceFingerprint: input.asset.fingerprint, writeContext: writeContexts[result.assetID])
+                                    try await PipelineTiming.measure("culling_score_commit", id: PipelineTiming.cullingID) {
+                                        try await store.saveAutomaticSuggestion(assetID: result.assetID, suggestion: suggestion,
+                                            verifiedSourceFingerprint: input.asset.fingerprint, writeContext: writeContexts[result.assetID])
+                                    }
                                     try Task.checkCancellation()
                                     guard self.analysisGeneration == token, self.batch?.id == batchID else { break }
                                     if self.current?.id == result.assetID { self.frozenID = result.assetID }
-                                    self.view.automaticReanalysisIDs.removeAll { $0 == result.assetID }
-                                    self.view.automaticDetailIDs.removeAll { $0 == result.assetID }
+                                    self.clearAnalysisRequests(for: result.assetID)
                                     self.analyzingAssetIDs.remove(result.assetID)
                                     consecutiveFailures = 0
                                 } catch is CancellationError { throw CancellationError() }
@@ -1336,10 +1398,11 @@ final class CullingViewModel: ObservableObject {
                             try await self.refresh(analysisToken: token, expectedBatchID: batchID)
                             try Task.checkCancellation()
                             guard self.analysisGeneration == token, self.batch?.id == batchID else { break }
-                            self.updateGroups()
-                            if self.mode == "grid" {
+                            if self.mode == "grid", !self.view.selectedAssetIDs.isEmpty {
                                 let visible = Set(self.visibleItems.map(\.id))
-                                self.view.selectedAssetIDs.removeAll { !visible.contains($0) }
+                                if self.view.selectedAssetIDs.contains(where: { !visible.contains($0) }) {
+                                    self.view.selectedAssetIDs.removeAll { !visible.contains($0) }
+                                }
                             }
                         }
                         self.persistView()

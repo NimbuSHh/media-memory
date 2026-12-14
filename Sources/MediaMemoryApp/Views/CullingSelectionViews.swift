@@ -9,34 +9,27 @@ struct CullingSelectionToolbar: View {
     @State private var showClearPreferences = false
     @State private var preparingConfirmation = false
 
-    private var scopeItems: [CullingItem] { model.activeComparisonItems }
-    private var activeStoredRun: CullingStoredComparisonRun? {
-        let ids = Set(model.focusedComparisonScope?.memberIDs ?? scopeItems.map(\.id))
-        return model.comparisonRuns.reversed().first { Set($0.sourceFingerprints.keys) == ids && $0.status != .stale }
-    }
-    private var canContinueScope: Bool {
-        activeStoredRun.flatMap(model.comparisonRun)?.canContinueAnalysis == true
-    }
-    private var scopeAnalysisTitle: String {
-        if activeStoredRun?.status == .failed { return "重试这组分析" }
-        if canContinueScope { return "继续这组分析" }
-        return model.comparisonWindows.count > 1 ? "分析这部分照片" : "分析这组照片"
-    }
-    private var canCompareSelection: Bool {
-        (2...60).contains(model.selectedItems.count) && model.selectedItems.allSatisfy { $0.asset.mediaKind == .image }
-    }
-    private var canCompareScope: Bool {
-        model.focusedComparisonScope != nil && scopeItems.allSatisfy { $0.asset.mediaKind == .image }
-    }
-    private var canActOnScope: Bool { !scopeItems.isEmpty && model.selectionState != nil }
-    private var hasScopeFocus: Bool { scopeItems.contains { $0.id == model.current?.id } }
     private var hasGrouping: Bool {
         guard let id = model.current?.id else { return false }
         return model.groupingSnapshot?.groups.contains { $0.memberIDs.count > 1 && $0.memberIDs.contains(id) } == true
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        let selected = model.selectedItems
+        let scopeItems = model.activeComparisonItems
+        let windows = model.comparisonWindows
+        let windowIndex = model.comparisonWindowIndex(in: windows)
+        let scope = windows.indices.contains(windowIndex) ? windows[windowIndex] : nil
+        let activeStoredRun = model.storedComparison(for: scope?.memberIDs ?? scopeItems.map(\.id))
+        let activeRun = activeStoredRun.flatMap(model.comparisonRun)
+        let canContinueScope = activeRun?.canContinueAnalysis == true
+        let scopeAnalysisTitle = activeStoredRun?.status == .failed ? "重试这组分析"
+            : canContinueScope ? "继续这组分析" : windows.count > 1 ? "分析这部分照片" : "分析这组照片"
+        let canCompareSelection = (2...60).contains(selected.count) && selected.allSatisfy { $0.asset.mediaKind == .image }
+        let canCompareScope = scope != nil && scopeItems.allSatisfy { $0.asset.mediaKind == .image }
+        let canActOnScope = !scopeItems.isEmpty && model.selectionState != nil
+        let hasScopeFocus = scopeItems.contains { $0.id == model.current?.id }
+        return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 sectionButton("initial", title: "初选", symbol: "square.stack.3d.up")
                 sectionButton("attention", title: "需要看看", symbol: "eye", count: model.attentionIDs.count)
@@ -51,22 +44,22 @@ struct CullingSelectionToolbar: View {
                     .disabled(model.selectedForUseCount == 0 || model.exportProgress != nil)
             }
             HStack(spacing: 8) {
-                if !model.selectedItems.isEmpty {
-                    Text("勾选 \(model.selectedItems.count) 项")
+                if !selected.isEmpty {
+                    Text("勾选 \(selected.count) 项")
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
                 Button("选用", systemImage: "checkmark.circle") { model.setSelection(.include) }
-                    .disabled(model.selectedItems.isEmpty)
+                    .disabled(selected.isEmpty)
                 Button("暂不选用", systemImage: "minus.circle") { model.setSelection(.exclude) }
-                    .disabled(model.selectedItems.isEmpty)
+                    .disabled(selected.isEmpty)
                 Menu {
                     Button("恢复本次选用建议") { model.setSelection(.inherit) }
-                        .disabled(model.selectedItems.isEmpty)
+                        .disabled(selected.isEmpty)
                     Divider()
                     Button("采用这组建议…") { confirm(.acceptSuggestion) }.disabled(!canActOnScope)
                     Button("本组只用这张…") { confirm(.onlyCurrent) }.disabled(!canActOnScope || !hasScopeFocus)
                     Button("本组都不选…") { confirm(.excludeAll) }.disabled(!canActOnScope)
-                    Button("稍后决定", action: model.deferCurrentComparison).disabled(model.activeComparisonRun == nil)
+                    Button("稍后决定", action: model.deferCurrentComparison).disabled(activeRun == nil)
                     Divider()
                     Button("合并所选分组…") { confirm(.mergeGroups) }
                         .disabled(model.groupsForMerge.count < 2 || model.groupingProgress != nil)
@@ -83,7 +76,7 @@ struct CullingSelectionToolbar: View {
                     Button(scopeAnalysisTitle, action: model.compareCurrentScope)
                         .disabled(!canCompareScope || model.groupingProgress != nil
                             || (activeStoredRun != nil && !canContinueScope))
-                    if model.activeComparisonRun?.awaitsUserChoice == true {
+                    if activeRun?.awaitsUserChoice == true {
                         Text("模型有分歧，请查看已有推荐并自行选择")
                     }
                     Divider()
@@ -101,19 +94,19 @@ struct CullingSelectionToolbar: View {
                 HStack(spacing: 7) { ProgressView().controlSize(.mini); Text(progress) }
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if model.comparisonWindows.count > 1 {
+            if windows.count > 1 {
                 HStack(spacing: 8) {
-                    Text("本组 \(scopeItems.count) 张 · 第 \(model.comparisonWindowIndex + 1)/\(model.comparisonWindows.count) 段")
-                    Text("本段 \(model.focusedComparisonScope?.memberIDs.count ?? 0) 张；候选仅代表本段")
+                    Text("本组 \(scopeItems.count) 张 · 第 \(windowIndex + 1)/\(windows.count) 段")
+                    Text("本段 \(scope?.memberIDs.count ?? 0) 张；候选仅代表本段")
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("上一段") { model.moveComparisonWindow(-1) }.disabled(model.comparisonWindowIndex == 0)
+                    Button("上一段") { model.moveComparisonWindow(-1) }.disabled(windowIndex == 0)
                     Button("下一段") { model.moveComparisonWindow(1) }
-                        .disabled(model.comparisonWindowIndex + 1 >= model.comparisonWindows.count)
+                        .disabled(windowIndex + 1 >= windows.count)
                 }.font(.caption)
             }
-            if model.comparisonProgress != nil || model.activeComparisonRun != nil {
-                comparisonStatus
+            if model.comparisonProgress != nil || activeRun != nil {
+                comparisonStatus(activeStoredRun, run: activeRun, title: scopeAnalysisTitle)
             }
             if model.preferenceState.enabled, model.mode == "compare", let current = model.current,
                let other = model.comparison, current.id != other.id {
@@ -148,12 +141,12 @@ struct CullingSelectionToolbar: View {
         .accessibilityValue(model.view.filter == section ? "当前页面" : "")
     }
 
-    private var comparisonStatus: some View {
+    private func comparisonStatus(_ activeStoredRun: CullingStoredComparisonRun?, run: CullingComparisonRun?, title: String) -> some View {
         HStack(spacing: 8) {
             if let progress = model.comparisonProgress {
                 ProgressView().controlSize(.mini)
                 Text(progress).lineLimit(2)
-            } else if let run = model.activeComparisonRun {
+            } else if let run {
                 Image(systemName: run.searchComplete ? "checkmark.circle" : "circle.dashed")
                 Text(run.searchComplete ? "推荐已就绪，选用由你决定"
                      : run.awaitsUserChoice ? "模型仍有分歧，请查看已有推荐并选择"
@@ -163,8 +156,8 @@ struct CullingSelectionToolbar: View {
             Spacer(minLength: 8)
             if model.comparisonProgress != nil || activeStoredRun.map({ [.queued, .running].contains($0.status) }) == true {
                 Button("暂停 AI 分析", action: model.pauseComparisons)
-            } else if canContinueScope {
-                Button(scopeAnalysisTitle, action: model.continueComparisons)
+            } else if run?.canContinueAnalysis == true {
+                Button(title, action: model.continueComparisons)
             }
         }.font(.caption)
     }
@@ -393,6 +386,7 @@ private struct CullingScopeConfirmationSheet: View {
 }
 
 struct CullingExportSnapshotSheet: View {
+    @State private var addToLibrary = false
     @ObservedObject var model: CullingViewModel
     let snapshot: CullingExportSnapshot
     private var frozen: CullingExportSnapshot { model.exportSnapshot ?? snapshot }
@@ -478,12 +472,17 @@ struct CullingExportSnapshotSheet: View {
                 Label("\(unavailableCount) 项原片当前不可读取，请恢复来源或返回调整选用。", systemImage: "externaldrive.badge.exclamationmark")
                     .font(.callout).foregroundStyle(.orange)
             }
+            Toggle("导出成功后将这批原片加入媒体库", isOn: $addToLibrary)
+            if addToLibrary {
+                Text("以导出位置为准。建库时可从仍连接的源卡读取已校验的内容，处理结束后清理临时缓存。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 Button("刷新清单", systemImage: "arrow.clockwise", action: model.refreshExportSnapshot)
                     .disabled(model.isBusy || model.exportProgress != nil)
                 Spacer()
                 Button("关闭", role: .cancel) { model.exportSnapshot = nil }.keyboardShortcut(.cancelAction)
-                Button("确认导出 \(frozen.items.count) 项原片…") { model.exportFrozenSnapshot(frozen) }
+                Button("确认导出 \(frozen.items.count) 项原片…") { model.exportFrozenSnapshot(frozen, addToLibrary: addToLibrary) }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(frozen.items.isEmpty || humanOrSourceChanges || unavailableCount > 0 || model.isBusy || model.exportProgress != nil)
             }

@@ -12,11 +12,13 @@ struct VerifiedDescription: Sendable {
     let value: SegmentDescription
     let requestDigest: String?
     let reusedRunID: String?
+    var proof: String? = nil
 
     struct Candidate: Sendable {
         let runID: String
         let digest: String
         let value: SegmentDescription
+        var proof: String? = nil
     }
 }
 
@@ -59,6 +61,14 @@ public enum ModelServiceError: Error, LocalizedError, Sendable {
 public actor HTTPModelClient {
     private let session: URLSession
     private var descriptionOptions: [DescriptionEndpoint: ChatGenerationOptions] = [:]
+
+    // The endpoint and proof must come from the same response. Concurrent
+    // requests can complete out of order, including a model alias mismatch.
+    private var lastLocalOMLX: (endpoint: DescriptionEndpoint, proof: DescriptionProof?)?
+
+    func observedLocalOMLX(url: URL, model: String) -> Bool {
+        lastLocalOMLX?.endpoint == DescriptionEndpoint(url: url, model: model)
+    }
 
     public init(session: URLSession? = nil) {
         if let session {
@@ -195,7 +205,8 @@ public actor HTTPModelClient {
 
     func verifiedDescription(
         endpointURL: URL, apiKey: String, kind: MediaKind, images: [TimedImageInput],
-        evidenceText: String, modelID: String, candidate: VerifiedDescription.Candidate?, verify: Bool
+        evidenceText: String, modelID: String, candidate: VerifiedDescription.Candidate?, verify: Bool,
+        localProof: (@Sendable () -> DescriptionProof?)? = nil
     ) async throws -> VerifiedDescription {
         let systemPrompt: String
         let leadText: String
@@ -280,19 +291,36 @@ public actor HTTPModelClient {
                 payload["response_format"] = VisualDescriptionOutput.format
             }
             // 序列化一次。直接核对真实请求体，包含提示、所有时间标签、完整图像和生成参数。
-            let canVerify = verify && !repairing && rejected.isEmpty
+            let scope = endpointURL.isLoopbackHost ? localProof?() : nil
+            let canVerify = (verify || scope != nil) && !repairing && rejected.isEmpty
             let body = try JSONSerialization.data(withJSONObject: payload, options: canVerify ? [.sortedKeys] : [])
             let digest = canVerify ? Data(SHA256.hash(data: body)).base64EncodedString() : nil
-            if let candidate, let digest, candidate.digest == digest {
+            if let candidate, let digest, candidate.digest == digest,
+               verify || (lastLocalOMLX?.endpoint == endpoint && lastLocalOMLX?.proof == scope &&
+                          scope?.accepts(candidate) == true && scope == localProof?()) {
                 try Task.checkCancellation()
-                return VerifiedDescription(value: candidate.value, requestDigest: digest, reusedRunID: candidate.runID)
+                return VerifiedDescription(value: candidate.value, requestDigest: digest,
+                                           reusedRunID: candidate.runID, proof: candidate.proof)
             }
             request.httpBody = body
+            lastLocalOMLX?.proof = nil
+            PipelineTiming.mark("description_http_attempt", id: "model")
             do {
-                let data = try await responseData(for: request)
+                let (data, response) = try await checkedResponse(for: request)
                 try Task.checkCancellation()
                 let value = try VisualDescriptionOutput.readCompletion(data, requestedModelID: modelID)
-                return VerifiedDescription(value: value, requestDigest: digest, reusedRunID: nil)
+                // Detect the actual serving process without probing a management
+                // endpoint, guessing from a model name, or sending an extra request.
+                let requestID = response.value(forHTTPHeaderField: "X-oMLX-Request-ID")
+                let local = endpointURL.isLoopbackHost && response.url == endpointURL && requestID?.isEmpty == false
+                lastLocalOMLX = local ? (endpoint, nil) : nil
+                var result = VerifiedDescription(value: value, requestDigest: digest, reusedRunID: nil)
+                if let scope, let digest, local, value.generationModel?.reportedID == modelID,
+                   scope == localProof?() {
+                    lastLocalOMLX?.proof = scope
+                    result.proof = scope.seal(request: digest, value: value)
+                }
+                return result
             } catch let ModelServiceError.httpStatus(status, body) {
                 guard let option = ChatGenerationOptions.rejection(status: status, body: body, payload: payload) else {
                     throw ModelServiceError.httpStatus(status, body)
@@ -320,6 +348,10 @@ public actor HTTPModelClient {
     }
 
     private func responseData(for request: URLRequest) async throws -> Data {
+        try await checkedResponse(for: request).0
+    }
+
+    private func checkedResponse(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw ModelServiceError.invalidResponse
@@ -328,7 +360,7 @@ public actor HTTPModelClient {
             let message = String(data: data.prefix(1_000), encoding: .utf8) ?? "无响应正文"
             throw ModelServiceError.httpStatus(http.statusCode, message)
         }
-        return data
+        return (data, http)
     }
 
     private nonisolated static func readFile(at url: URL) async throws -> Data {

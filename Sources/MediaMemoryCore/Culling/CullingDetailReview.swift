@@ -8,29 +8,17 @@ extension CullingAutoAnalyzer {
         _ = try Self.detailReviewBaseline(asset: asset, previous: previous)
         let resolved = try Self.resolveEndpoint(endpoint, apiKey: apiKey)
         let key = apiKey, session = session
-        return try await AsyncTimeout.run(for: .seconds(300), operationName: "照片细节复核") {
-            try await Self.gate.acquire(priority: .background)
-            let worker = Task.detached(priority: .utility) {
-                do {
-                    try Task.checkCancellation()
-                    let inspector = CullingMediaInspector.shared
-                    _ = try await inspector.verifySource(asset: asset, url: url)
-                    let evidence = try await Self.collectEvidence(asset: asset, url: url, inspector: inspector)
-                    try Task.checkCancellation()
-                    _ = try await inspector.verifySource(asset: asset, url: url)
-                    let result = try await Self.performDetailReview(asset: asset, previous: previous,
-                        evidence: evidence, purpose: purpose, endpoint: resolved, apiKey: key, session: session)
-                    _ = try await inspector.verifySource(asset: asset, url: url)
-                    try Task.checkCancellation()
-                    await Self.gate.release()
-                    return result
-                } catch {
-                    await Self.gate.release()
-                    throw error
-                }
-            }
-            return try await withTaskCancellationHandler { try await worker.value }
-                onCancel: { worker.cancel() }
+        return try await Self.withBackgroundGate("照片细节复核", stage: "culling_detail") {
+            let inspector = CullingMediaInspector.shared
+            _ = try await inspector.verifySource(asset: asset, url: url)
+            let evidence = try await Self.collectEvidence(asset: asset, url: url, inspector: inspector)
+            try Task.checkCancellation()
+            _ = try await inspector.verifySource(asset: asset, url: url)
+            let result = try await Self.performDetailReview(asset: asset, previous: previous,
+                evidence: evidence, purpose: purpose, endpoint: resolved, apiKey: key, session: session)
+            _ = try await inspector.verifySource(asset: asset, url: url)
+            try Task.checkCancellation()
+            return result
         }
     }
 
@@ -204,7 +192,7 @@ extension CullingAutoAnalyzer {
         previous: CullingSuggestion) throws -> CullingAutoReport {
         guard asset.mediaKind == .image else { throw CullingAutoAnalysisError.insufficientEvidence("定向细节复核仅适用于照片。") }
         guard previous.sourceFingerprint == asset.fingerprint else { throw CullingStoreError.sourceChanged(asset.id) }
-        guard let report = previous.analysis, let dimensions = report.dimensionScores,
+        guard let report = previous.analysis, report.dimensionScores != nil,
               let score = try? CullingScoring.validatedScore(for: report),
               score == report.score, previous.grade == -1 || previous.grade == (try? CullingScoring.grade(for: report)) else {
             throw CullingAutoAnalysisError.insufficientEvidence("缺少当前原片的可比子分，无法定向复核技术细节。")

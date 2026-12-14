@@ -3,6 +3,76 @@ import Foundation
 import XCTest
 
 final class CullingSelectionTests: XCTestCase {
+    func testAutomaticReservationOrderIdempotencyAndLiveProjection() async throws {
+        let directory = try Directory(), store = try CullingStore(url: directory.database)
+        let batch = try await store.createBatch(name: "batch", assets: [asset("a"), asset("b")])
+        let control = try await enable(store, batch.id)
+        let budget = CullingComparisonRun.requestBudget(memberCount: 2)
+        let slots = control.requestLimit / budget
+        var scopes = (0..<(slots + 2)).map { index in
+            CullingGroupingScope(id: "group-\(index)", memberIDs: ["a", "b"], sourceFingerprints: ["a": "v1", "b": "v1"],
+                                 revision: "original", kind: .group)
+        }
+        let inserted = try await store.enqueueAutomaticComparisons(batchID: batch.id, scopes: scopes + scopes,
+                                                                   expectedConstraintRevision: 0)
+        XCTAssertEqual(inserted.map(\.scopeID), scopes.map(\.id))
+        XCTAssertTrue(inserted.prefix(slots).allSatisfy { $0.reason == nil && $0.status == .queued })
+        XCTAssertTrue(inserted.suffix(2).allSatisfy { $0.reason == "waitingBudgetReservation" })
+        let repeated = try await store.enqueueAutomaticComparisons(batchID: batch.id, scopes: scopes, expectedConstraintRevision: 0)
+        XCTAssertTrue(repeated.isEmpty)
+        scopes[0].revision = "replacement"
+        let replacement = try await store.enqueueAutomaticComparisons(batchID: batch.id, scopes: scopes, expectedConstraintRevision: 0)
+        XCTAssertEqual(replacement.count, 1)
+        XCTAssertNil(replacement.first?.reason)
+        let projection = try await store.loadSelectionSnapshot(batchID: batch.id)
+        let history = try await store.loadComparisonRuns(batchID: batch.id)
+        let activated = try await store.activateWaitingComparisonRuns(batchID: batch.id, includingStale: false)
+        XCTAssertEqual(projection.runs, history.filter { $0.status != .stale })
+        XCTAssertEqual(activated, projection.runs)
+        XCTAssertEqual(history.count, inserted.count + 1)
+        XCTAssertEqual(history.first(where: { $0.id == inserted[0].id })?.status, .stale)
+        XCTAssertEqual(projection.selection.control.usedRequests, 0)
+        XCTAssertEqual(projection.batch.items, batch.items)
+    }
+
+    func testBulkRegistrationRollsBackSupersessionOnSourceChange() async throws {
+        let directory = try Directory(), store = try CullingStore(url: directory.database)
+        let batch = try await store.createBatch(name: "batch", assets: [asset("a"), asset("b")])
+        _ = try await enable(store, batch.id)
+        let prior = try await start(store, batch.id)
+        let valid = CullingGroupingScope(id: prior.scopeID, memberIDs: ["a", "b"], sourceFingerprints: prior.sourceFingerprints,
+                                         revision: "updated", kind: .group)
+        var invalid = valid
+        invalid.id = "next"
+        invalid.sourceFingerprints["a"] = "other"
+        do {
+            _ = try await store.enqueueAutomaticComparisons(batchID: batch.id, scopes: [valid, invalid], expectedConstraintRevision: 0)
+            XCTFail("Changed sources must abort registration")
+        } catch CullingStoreError.sourceChanged("a") { }
+        let history = try await store.loadComparisonRuns(batchID: batch.id)
+        XCTAssertEqual(history, [prior])
+    }
+
+    func testImportAndSynchronizationRetainVersionsAndOfflineMembers() async throws {
+        let directory = try Directory(), store = try CullingStore(url: directory.database)
+        let first = asset("a"), second = asset("b")
+        let batch = try await store.createBatch(name: "batch", assets: [first])
+        try await store.appendImportedAssets(batchID: batch.id, assets: [second, first, second])
+        try await store.synchronizeAssets([first, second])
+        try await store.synchronizeAssets([first, second])
+        let epoch = try await store.analysisWriteContext(assetID: second.id)
+        try await store.synchronizeAssets([second])
+        let offline = try await store.loadSelectionSnapshot(batchID: batch.id)
+        XCTAssertEqual(offline.batch.items.map(\.id), ["a", "b"])
+        XCTAssertEqual(offline.batch.items.map(\.isAvailable), [false, true])
+        XCTAssertEqual(offline.batch.items.first?.asset, CullingAssetSnapshot(first))
+        try await store.synchronizeAssets([first, second])
+        let restored = try await store.loadSelectionSnapshot(batchID: batch.id)
+        let current = try await store.analysisWriteContext(assetID: second.id)
+        XCTAssertEqual(epoch, current)
+        XCTAssertTrue(restored.batch.items.allSatisfy(\.isAvailable))
+    }
+
     func testReplacementRequiresRetainedDirectKeeperAndRejectsCycles() {
         let items = [item("a"), item("b"), item("c")]
         let chain = CullingSelectionPolicy.evaluate(items: items,

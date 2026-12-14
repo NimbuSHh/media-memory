@@ -205,6 +205,27 @@ final class ScanRefreshTests: XCTestCase {
         XCTAssertTrue(assets.isEmpty, "用户明确移除的视频不得因刷新回到库中")
     }
 
+    func testPartialExportScanKeepsExistingRowsAndPathsUnderTheLibraryRoot() async throws {
+        let context = try await TestContext.make()
+        let old = context.asset(relativePath: "keep.mp4", fingerprint: "old")
+        try await context.database.applyScan(rootID: context.rootID, result: context.completeResult(assets: [old]))
+        let root = context.temporary
+        let sub = root.appending(path: "new-selection/originals")
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        let video = try TestMediaFixture.videoURL()
+        let destination = sub.appending(path: "new.mp4")
+        try FileManager.default.copyItem(at: video, to: destination)
+        let result = try await MediaScanner().scanExport(directory: sub, in: root)
+        XCTAssertEqual(result.assets.map(\.relativePath), ["new-selection/originals/new.mp4"])
+        try await context.database.applyExportScan(rootID: context.rootID, result: result)
+        let paths = try await context.database.mediaAssets(rootID: context.rootID).map(\.relativePath)
+        XCTAssertEqual(Set(paths), ["keep.mp4", "new-selection/originals/new.mp4"])
+        do {
+            _ = try await MediaScanner().scanExport(directory: root, in: sub)
+            XCTFail("Outside the selected root")
+        } catch MediaScanError.invalidRoot { }
+    }
+
     func testEnumerateRootListsCandidatesWithoutProbing() async throws {
         let directory = try TestMediaFixture.directoryURL()
         let video = try TestMediaFixture.videoURL()

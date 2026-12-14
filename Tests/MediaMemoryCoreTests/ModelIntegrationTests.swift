@@ -3,12 +3,40 @@ import Foundation
 import XCTest
 
 final class ModelIntegrationTests: XCTestCase {
+    func testMixedWorkerQueriesAgreeWithFreshWorkerAfterReclamation() async throws {
+        guard ProcessInfo.processInfo.environment["MEDIA_MEMORY_RUN_MODEL_TESTS"] == "1" else {
+            throw XCTSkip("需显式启用本机模型测试")
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let frames = try await FrameExtractor.extract(
+            assetURL: testVideoURL(), startMS: 0, endMS: 4_000, destinationDirectory: folder
+        )
+        XCTAssertFalse(frames.isEmpty)
+        let runtime = try ModelRuntime(configuration: .loadDefault(), apiKey: "", workRoot: folder)
+        let instruction = "Represent this text query for retrieving a matching video moment."
+        do {
+            let fresh = try await runtime.embedQuery(text: "街道", instruction: instruction)
+            _ = try await runtime.embed(text: "场景", imageURLs: frames.map(\.imageURL), instruction: instruction)
+            _ = try await runtime.embedQuery(text: String(repeating: "傍晚的街道和车辆 ", count: 24), instruction: instruction)
+            await runtime.trimPausedModels()
+            let warm = try await runtime.embedQuery(text: "街道", instruction: instruction)
+            XCTAssertTrue(fresh == warm)
+            await runtime.handlePressure(critical: true, now: .now.advanced(by: .seconds(31)))
+            let restarted = try await runtime.embedQuery(text: "街道", instruction: instruction)
+            XCTAssertTrue(fresh == restarted)
+        } catch {
+            await runtime.stopDirectModels()
+            throw error
+        }
+        await runtime.stopDirectModels()
+    }
+
     func testRealASRAlignmentOCRAndEmbedding() async throws {
         guard ProcessInfo.processInfo.environment["MEDIA_MEMORY_RUN_MODEL_TESTS"] == "1" else {
             throw XCTSkip("设置 MEDIA_MEMORY_RUN_MODEL_TESTS=1 后运行真实模型测试")
         }
-        let configuration = try ModelConfiguration.loadDefault()
-        let apiKey = try mediaMemorySubkey()
+        let (configuration, credentials) = try integrationSettings()
         let video = try testVideoURL()
         let workRoot = try ApplicationPaths.workDirectoryURL()
         let runDirectory = workRoot
@@ -26,7 +54,7 @@ final class ModelIntegrationTests: XCTestCase {
         let client = HTTPModelClient()
         let transcription = try await client.transcribe(
             endpointURL: try XCTUnwrap(configuration.asr.endpointURL),
-            apiKey: apiKey,
+            apiKey: credentials.asr,
             audioURL: audio,
             modelID: configuration.asr.modelID
         )
@@ -66,8 +94,7 @@ final class ModelIntegrationTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["MEDIA_MEMORY_RUN_MODEL_TESTS"] == "1" else {
             throw XCTSkip("设置 MEDIA_MEMORY_RUN_MODEL_TESTS=1 后运行真实模型测试")
         }
-        let configuration = try ModelConfiguration.loadDefault()
-        let apiKey = try mediaMemorySubkey()
+        let (configuration, credentials) = try integrationSettings()
         let video = try testVideoURL()
         let sourceBefore = try FileFingerprint.snapshot(for: video)
         let temporary = FileManager.default.temporaryDirectory
@@ -87,7 +114,7 @@ final class ModelIntegrationTests: XCTestCase {
         try FileManager.default.createDirectory(at: workRoot, withIntermediateDirectories: true)
         let runtime = try LocalModelRuntime(
             configuration: configuration,
-            credentials: ModelCredentials(asr: apiKey, description: apiKey),
+            credentials: credentials,
             workRoot: workRoot
         )
         let sourceCache = LocalSourceCache(workRoot: workRoot, minimumFreeBytes: 0)
@@ -123,6 +150,7 @@ final class ModelIntegrationTests: XCTestCase {
         let query = "视频中的活动"
         let results = try await search.search(query)
         let result = try XCTUnwrap(results.first)
+        XCTAssertNotNil(result.semanticScore)
         XCTAssertEqual(result.asset.id, asset.id)
         XCTAssertTrue((0..<asset.durationMS).contains(result.playbackStartMS))
         let hotSearchStarted = Date()
@@ -143,6 +171,19 @@ final class ModelIntegrationTests: XCTestCase {
         await runtime.stopDirectModels()
 
         XCTAssertEqual(try FileFingerprint.snapshot(for: video), sourceBefore)
+    }
+
+    private func integrationSettings() throws -> (ModelConfiguration, ModelCredentials) {
+        if ProcessInfo.processInfo.environment["MEDIA_MEMORY_INTEGRATION_USE_LOCAL_SETTINGS"] == "1" {
+            let configuration = try ModelConfiguration.load(from: ApplicationPaths.modelConfigurationURL())
+            for endpoint in [configuration.asr, configuration.description, configuration.aligner, configuration.embedding]
+            where endpoint.transport.requiresEndpoint {
+                guard endpoint.endpointURL?.isLoopbackHost == true else { throw XCTSkip("集成测试只使用本机模型") }
+            }
+            return (configuration, try ModelCredentialStore.loadStoredModelCredentials())
+        }
+        let key = try mediaMemorySubkey()
+        return (try ModelConfiguration.loadDefault(), ModelCredentials(asr: key, description: key))
     }
 
     private func mediaMemorySubkey() throws -> String {

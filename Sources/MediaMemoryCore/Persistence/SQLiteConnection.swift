@@ -168,6 +168,11 @@ final class SQLiteStatement {
         }
     }
 
+    /// Rewind a prepared query. Bound parameters remain until rebound.
+    func reset() throws {
+        guard sqlite3_reset(statement) == SQLITE_OK else { throw failure(operation: "reset") }
+    }
+
     func step() throws -> Bool {
         switch sqlite3_step(statement) {
         case SQLITE_ROW:

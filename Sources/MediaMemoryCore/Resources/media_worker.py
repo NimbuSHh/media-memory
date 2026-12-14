@@ -22,6 +22,38 @@ from typing import Any
 PROTOCOL_STDOUT = sys.stdout
 MODEL_ROOT = Path(os.environ["MEDIA_MEMORY_MODEL_ROOT"]).expanduser().resolve()
 WORK_ROOT = Path(os.environ["MEDIA_MEMORY_WORK_ROOT"]).expanduser().resolve()
+TRACE_MEMORY = os.environ.get("MEDIA_MEMORY_PIPELINE_TIMINGS") == "1"
+
+
+def configure_cache() -> None:
+    # Limit only MLX's free buffer pool. The live graph must still fit unchanged.
+    import mlx.core as mx
+
+    try:
+        limit = int(os.environ.get("MEDIA_MEMORY_MLX_CACHE_MIB", "1024"))
+        if not -1 <= limit <= sys.maxsize // (1024 * 1024):
+            raise ValueError()
+    except ValueError:
+        limit = 1024
+    if limit >= 0 and hasattr(mx, "set_cache_limit"):
+        mx.set_cache_limit(limit * 1024 * 1024)
+
+
+def memory_stats(request: dict[str, Any]) -> dict[str, Any] | None:
+    mx = sys.modules.get("mlx.core")
+    if mx is None:
+        return None
+    try:
+        sizes = []
+        if request.get("operation") == "embed":
+            from PIL import Image
+            for name in request.get("image_paths", []):
+                with Image.open(require_below(name, WORK_ROOT, "image")) as image:
+                    sizes.append(f"{image.width}x{image.height}")
+        return {"active": mx.get_active_memory(), "cache": mx.get_cache_memory(),
+                "peak": mx.get_peak_memory(), "sizes": sizes}
+    except (AttributeError, RuntimeError, OSError, ValueError, ImportError):
+        return None
 
 
 def emit(payload: dict[str, Any]) -> None:
@@ -47,35 +79,46 @@ class Worker:
         self.embedding_processor = None
 
     def unload(self) -> None:
-        self.aligner = None
         self.embedding_model = None
         self.embedding_processor = None
-        gc.collect()
-        try:
-            import mlx.core as mx
+        self.trim(release_aligner=True)
 
+    def trim(self, *, release_aligner: bool) -> None:
+        # oMLX also caches decoded RGB images outside Metal. This is the
+        # private worker's cache, independent of the HTTP serving process.
+        clear_images = getattr(sys.modules.get("omlx.utils.image"), "clear_image_decode_cache", None)
+        if clear_images is not None:
+            clear_images()
+        if release_aligner:
+            self.aligner = None
+            gc.collect()
+        mx = sys.modules.get("mlx.core")
+        if mx is not None:
             mx.synchronize()
             mx.clear_cache()
-        except Exception:
-            pass
 
     def activate_aligner(self, model_path: Path) -> None:
         if self.aligner is not None:
             return
         from mlx_audio.stt.utils import load
 
+        configure_cache()
         self.aligner = load(str(model_path), lazy=False)
 
     def activate_embedding(self, model_path: Path) -> None:
         if self.embedding_model is not None:
             return
-        from omlx.models.mlx_embeddings_compat import (
-            patch_qwen3_vl_processor_for_torch_free_image_loading,
-        )
+        from omlx.models import mlx_embeddings_compat as compat
 
-        patch_qwen3_vl_processor_for_torch_free_image_loading()
+        compat.patch_qwen3_vl_processor_for_torch_free_image_loading()
+        # A warm worker alternates image and text queries of different lengths.
+        # Older oMLX versions don't ship this position-id compatibility fix.
+        reset_positions = getattr(compat, "patch_qwen3_vl_position_ids_recompute", None)
+        if reset_positions is not None:
+            reset_positions()
         from mlx_embeddings import load
 
+        configure_cache()
         self.embedding_model, self.embedding_processor = load(str(model_path), lazy=False)
 
     @staticmethod
@@ -143,7 +186,7 @@ class Worker:
         output = output.astype(mx.float32)
         mx.eval(output)
         vectors = None
-        if os.environ.get("MEDIA_MEMORY_EMBEDDING_BUFFER") == "1":
+        if os.environ.get("MEDIA_MEMORY_EMBEDDING_BUFFER", "1") == "1":
             try:
                 vectors = np.asarray(output, dtype=np.float32)
             except (BufferError, TypeError, ValueError):
@@ -176,6 +219,9 @@ class Worker:
         if operation == "unload":
             self.unload()
             return {"status": "unloaded"}
+        if operation in ("trim", "idle"):
+            self.trim(release_aligner=operation == "idle")
+            return {"status": "trimmed"}
         if operation == "align":
             return self.align(request)
         if operation == "embed":
@@ -190,7 +236,10 @@ def main() -> None:
             request = json.loads(line)
             with contextlib.redirect_stdout(sys.stderr):
                 result = worker.handle(request)
-            emit({"ok": True, "result": result})
+            response = {"ok": True, "result": result}
+            if TRACE_MEMORY:
+                response["memory"] = memory_stats(request)
+            emit(response)
         except Exception as exc:
             emit({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
 

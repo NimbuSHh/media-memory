@@ -206,6 +206,22 @@ public struct MediaScanner: Sendable {
         )
     }
 
+    /// A selection under an existing library is a partial observation. Resolve
+    /// relative paths against the authorized library, not the package.
+    @concurrent
+    public func scanExport(directory: URL, in root: URL) async throws -> MediaScanResult {
+        let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        guard isInside(url: directory, root: root),
+              isInside(url: directory.resolvingSymlinksInPath(), root: canonicalRoot),
+              try directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw MediaScanError.invalidRoot(directory.path)
+        }
+        let enumeration = try await enumerateRoot(rootURL: directory)
+        let result = try await probeFiles(rootURL: root, candidates: enumeration.candidates)
+        return MediaScanResult(assets: result.assets, unstableFileCount: result.unstableFileCount,
+                               skippedFileCount: enumeration.skippedFileCount, errors: enumeration.errors + result.errors)
+    }
+
     public func scan(rootURL: URL) async throws -> MediaScanResult {
         try await PipelineTiming.measure("scan", id: "root") {
             let enumeration = try await enumerateRoot(rootURL: rootURL)
@@ -334,11 +350,11 @@ public struct MediaScanner: Sendable {
     private func isInside(url: URL, root: URL) -> Bool {
         let rootPath = root.standardizedFileURL.path
         let candidatePath = url.standardizedFileURL.path
-        return candidatePath.hasPrefix(rootPath + "/")
+        return candidatePath.hasPrefix(rootPath == "/" ? "/" : rootPath + "/")
     }
 
     private func makeRelativePath(url: URL, root: URL) -> String {
-        let prefix = root.standardizedFileURL.path + "/"
+        let prefix = root.standardizedFileURL.path == "/" ? "/" : root.standardizedFileURL.path + "/"
         let path = url.standardizedFileURL.path
         guard path.hasPrefix(prefix) else {
             return url.lastPathComponent

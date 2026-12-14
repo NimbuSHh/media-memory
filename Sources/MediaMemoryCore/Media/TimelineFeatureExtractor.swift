@@ -143,8 +143,23 @@ public enum TimelineFeatureExtractor {
         assetURL: URL, configuration: TimelineFeatureExtractionConfiguration,
         wholeClip: (url: URL, durationMS: Int64)?
     ) async throws -> TimelineFeatureExtractionResult {
+        try await extract(input: MediaInput(url: assetURL), configuration: configuration, wholeClip: wholeClip)
+    }
+
+    static func extract(
+        input: MediaInput, configuration: TimelineFeatureExtractionConfiguration,
+        wholeClip: (url: URL, durationMS: Int64)? = nil
+    ) async throws -> TimelineFeatureExtractionResult {
+        try await input.decode { source in
+            try await extract(asset: source.makeAsset(), configuration: configuration, wholeClip: wholeClip)
+        }
+    }
+
+    private static func extract(
+        asset: AVURLAsset, configuration: TimelineFeatureExtractionConfiguration,
+        wholeClip: (url: URL, durationMS: Int64)?
+    ) async throws -> TimelineFeatureExtractionResult {
         let configuration = normalizedConfiguration(configuration)
-        let asset = AVURLAsset(url: assetURL)
         async let duration = asset.load(.duration)
         async let videoTracks = asset.loadTracks(withMediaType: .video)
         async let audioTracks = asset.loadTracks(withMediaType: .audio)
@@ -172,7 +187,7 @@ public enum TimelineFeatureExtractor {
         if let audioTrack = loadedAudioTracks.first {
             let audio: URL?
             if let wholeClip, wholeClip.durationMS == durationMS, (1...15_000).contains(durationMS),
-               CMTimeCompare(loadedDuration, CMTime(value: durationMS, timescale: 1_000)) == 0 {
+               CMTimeCompare(loadedDuration, CMTime(value: durationMS, timescale: 1_000)) <= 0 {
                 audio = wholeClip.url
             } else {
                 audio = nil
@@ -379,6 +394,18 @@ public enum TimelineFeatureExtractor {
         configuration: TimelineFeatureExtractionConfiguration, audio: URL?, durationMS: Int64
     ) async throws -> [TimelineFeatureCandidate] {
         let reader = try AVAssetReader(asset: asset)
+        // Only bound the reader when the full audio track fits inside the
+        // segment. The silence detector must see the entire original track.
+        let range = CMTimeRange(start: .zero, duration: CMTime(value: durationMS, timescale: 1_000))
+        let capture: URL?
+        if let audio, (1...15_000).contains(durationMS),
+           let trackRange = try? await track.load(.timeRange),
+           trackRange.start == .zero, trackRange.end.isNumeric, trackRange.end <= range.end {
+            reader.timeRange = range
+            capture = audio
+        } else {
+            capture = nil
+        }
         let output = AVAssetReaderTrackOutput(
             track: track,
             outputSettings: AudioSegmentExtractor.pcmSettings()
@@ -402,7 +429,7 @@ public enum TimelineFeatureExtractor {
             var silenceStartMS: Int64?
             var lastAudioEndMS: Int64?
             var accumulator: PCMEnergyAccumulator?
-            let partial = audio?.appendingPathExtension("partial.wav")
+            let partial = capture?.appendingPathExtension("partial.wav")
             defer { if let partial { try? FileManager.default.removeItem(at: partial) } }
             var writer = partial.flatMap { try? WholeClipAudioWriter(url: $0, durationMS: durationMS) }
 
@@ -504,8 +531,8 @@ public enum TimelineFeatureExtractor {
                     into: &candidates
                 )
             }
-            if let writer, let audio, let partial, await writer.finish() {
-                try? FileManager.default.moveItem(at: partial, to: audio)
+            if let writer, let capture, let partial, await writer.finish(readerStatus: reader.status) {
+                try? FileManager.default.moveItem(at: partial, to: capture)
             }
             return candidates
         } onCancel: {
