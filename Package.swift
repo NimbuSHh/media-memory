@@ -19,7 +19,10 @@ let package = Package(
             name: "MediaMemoryCore",
             dependencies: ["CSQLite"],
             resources: [
-                .process("Resources")
+                // Python 测试会在 Resources 下生成本机缓存，只打包运行时文件。
+                .process("Resources/culling-aesthetics-v1.json"),
+                .process("Resources/default-models.json"),
+                .process("Resources/media_worker.py")
             ],
             linkerSettings: [
                 .linkedFramework("AVFoundation"),
